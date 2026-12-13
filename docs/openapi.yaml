@@ -1,0 +1,669 @@
+openapi: 3.0.3
+info:
+  title: 炼金术师的档案室 API
+  version: 0.1.0-0
+  description: |
+    初始框架 API。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
+    `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
+    档案库、备份任务、备份记录当前仅提供占位查询接口。
+servers:
+  - url: /api/v1
+    description: 根路径
+  - url: /app/alchemist-archive/api/v1
+    description: 飞牛统一网关前缀
+
+tags:
+  - name: 系统
+  - name: 认证
+  - name: 用户管理
+  - name: 系统设置
+  - name: 业务占位
+
+security:
+  - cookieAuth: []
+
+paths:
+  /system/public-info:
+    get:
+      tags: [系统]
+      summary: 获取公开信息
+      security: []
+      responses:
+        '200':
+          description: 运行模式与初始化状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicInfo'
+
+  /setup/admin:
+    post:
+      tags: [认证]
+      summary: 初始化管理员账号（仅普通部署，仅未初始化时）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupRequest'
+      responses:
+        '200':
+          description: 初始化成功并创建会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /auth/login:
+    post:
+      tags: [认证]
+      summary: 本地账号登录（仅普通部署）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功并创建会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /me:
+    get:
+      tags: [认证]
+      summary: 获取当前用户
+      responses:
+        '200':
+          description: 当前用户与角色
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /auth/logout:
+    post:
+      tags: [认证]
+      summary: 退出登录（仅普通部署）
+      responses:
+        '204':
+          description: 已退出登录
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /auth/password:
+    post:
+      tags: [认证]
+      summary: 修改本人密码（仅普通部署本地账号）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: 密码已修改
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/users:
+    get:
+      tags: [用户管理]
+      summary: 用户列表（仅管理员）
+      parameters:
+        - in: query
+          name: query
+          schema:
+            type: string
+          description: 用户名或显示名关键字
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 用户分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [用户管理]
+      summary: 创建本地用户（仅管理员，仅普通部署）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: 用户已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /admin/users/{id}:
+    patch:
+      tags: [用户管理]
+      summary: 修改用户显示名、角色或禁用状态（仅管理员）
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: 用户已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/users/{id}/password:
+    post:
+      tags: [用户管理]
+      summary: 重置本地账号密码（仅管理员，仅普通部署）
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: 密码已重置
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/settings:
+    get:
+      tags: [系统设置]
+      summary: 读取全局配置（仅管理员）
+      responses:
+        '200':
+          description: 全局配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [系统设置]
+      summary: 保存全局配置（仅管理员）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Settings'
+      responses:
+        '200':
+          description: 已保存的全局配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /archives:
+    get:
+      tags: [业务占位]
+      summary: 档案库占位列表
+      responses:
+        '200':
+          description: 空列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [业务占位]
+      summary: 新建档案库（框架期未实现）
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /archives/{id}:
+    patch:
+      tags: [业务占位]
+      summary: 修改档案库（框架期未实现）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    delete:
+      tags: [业务占位]
+      summary: 删除档案库（框架期未实现）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /backup-tasks:
+    get:
+      tags: [业务占位]
+      summary: 备份任务占位列表
+      responses:
+        '200':
+          description: 空列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [业务占位]
+      summary: 新建备份任务（框架期未实现）
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /backup-tasks/{id}:
+    patch:
+      tags: [业务占位]
+      summary: 修改备份任务（框架期未实现）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    delete:
+      tags: [业务占位]
+      summary: 删除备份任务（框架期未实现）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /backup-tasks/{id}/run:
+    post:
+      tags: [业务占位]
+      summary: 执行备份任务（框架期未实现）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /backup-runs:
+    get:
+      tags: [业务占位]
+      summary: 备份记录占位列表
+      responses:
+        '200':
+          description: 空列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: archive_session
+      description: 普通部署的会话 Cookie；飞牛模式使用网关注入的 X-Trim-* 请求头。
+
+  parameters:
+    UserId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+        format: int64
+      description: 用户 ID
+    ResourceId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+        format: int64
+      description: 资源 ID（框架期无实际数据）
+
+  responses:
+    BadRequest:
+      description: 请求参数不正确
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: 未登录或会话失效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 无权限
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: 状态冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: 请求过于频繁
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotImplemented:
+      description: 功能尚未实现
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, message_key]
+          properties:
+            code:
+              type: string
+              example: FORBIDDEN
+            message:
+              type: string
+              example: 没有权限执行此操作
+            message_key:
+              type: string
+              example: errors.forbidden
+
+    PublicInfo:
+      type: object
+      required: [version, mode, auth_source, setup_required, app_name, locales, default_locale]
+      properties:
+        version:
+          type: string
+          example: 0.1.0-0
+        mode:
+          type: string
+          enum: [standalone, fnos]
+        auth_source:
+          type: string
+          enum: [local, fnos]
+        setup_required:
+          type: boolean
+        app_name:
+          type: string
+          example: 炼金术师的档案室
+        locales:
+          type: array
+          items:
+            type: string
+        default_locale:
+          type: string
+          example: zh-CN
+
+    User:
+      type: object
+      required: [id, auth_source, username, display_name, is_platform_admin, is_disabled]
+      properties:
+        id:
+          type: integer
+          format: int64
+        auth_source:
+          type: string
+          enum: [local, fnos]
+        username:
+          type: string
+        display_name:
+          type: string
+        is_platform_admin:
+          type: boolean
+        is_disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    Me:
+      type: object
+      required: [user, is_admin, read_only, mode]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        is_admin:
+          type: boolean
+        read_only:
+          type: boolean
+        mode:
+          type: string
+          enum: [standalone, fnos]
+
+    UserList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    Settings:
+      type: object
+      required: [app_name, archive_root, retention_days]
+      properties:
+        app_name:
+          type: string
+          maxLength: 64
+        archive_root:
+          type: string
+          description: 档案库根目录，必须是绝对路径
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+
+    EmptyList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items: {}
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    SetupRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 8
+        display_name:
+          type: string
+          description: 管理员显示名，留空时使用 admin
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+
+    ChangePasswordRequest:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password:
+          type: string
+        new_password:
+          type: string
+          minLength: 8
+
+    CreateUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{3,64}$'
+        display_name:
+          type: string
+        password:
+          type: string
+          minLength: 8
+        is_admin:
+          type: boolean
+          default: false
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+        is_admin:
+          type: boolean
+          description: 飞牛用户不可修改
+        is_disabled:
+          type: boolean
+          description: 不能禁用当前账号；不能禁用最后一个管理员；飞牛管理员不可禁用
+
+    ResetPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 8

@@ -1,0 +1,28 @@
+# 构建产物
+/bin/
+/dist/
+*.exe
+*.fpk
+*.tar
+
+# 前端
+web/node_modules/
+web/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# 本地数据
+.data/
+data/
+
+# 环境配置
+.env
+.env.local
+
+# 日志
+*.log
+
+# IDE
+.idea/
+.vscode/
+.DS_Store

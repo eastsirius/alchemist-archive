@@ -1,0 +1,13 @@
+appname=alchemist-archive
+version=0.1.0-0
+display_name=炼金术师的档案室
+desc=一款自用的文件备份与管理飞牛应用。
+source=thirdparty
+platform=all
+
+maintainer=eastsirius
+maintainer_url=https://gitee.com/eastsirius/alchemist-archive
+
+desktop_uidir=ui
+desktop_applaunchname=alchemist-archive.main
+ctl_stop=true

@@ -1,0 +1,19 @@
+services:
+  alchemist-archive:
+    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-0}"
+    container_name: alchemist-archive
+    restart: unless-stopped
+    ports:
+      - "${ARCHIVE_PORT:-8080}:8080"
+    environment:
+      APP_MODE: standalone
+      DATA_DIR: /data
+      DB_PATH: /data/db/archive.db
+      SESSION_TTL: "${SESSION_TTL:-168h}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      LOG_FORMAT: "${LOG_FORMAT:-json}"
+      I18N_DEFAULT: zh-CN
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - "${ARCHIVE_DATA_DIR:-./data}:/data"

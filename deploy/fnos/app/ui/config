@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "alchemist-archive.main": {
+      "title": "炼金术师的档案室",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/alchemist-archive",
+      "gatewaySocket": "app.sock",
+      "url": "/app/alchemist-archive",
+      "allUsers": true
+    }
+  }
+}

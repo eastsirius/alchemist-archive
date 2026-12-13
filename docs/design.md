@@ -1,0 +1,280 @@
+# 炼金术师的档案室 · 功能设计方案
+
+- 应用中文名：炼金术师的档案室
+- 应用英文名：Alchemist's Archive
+- 代码项目名：`alchemist-archive`
+- 应用版本：`0.1.0-0`
+- 文档状态：已确认
+
+## 一、总体方案
+
+同一份代码支持两种运行形态，通过 `APP_MODE` 切换：
+
+| 形态 | 说明 | 用户来源 | 访问方式 |
+|---|---|---|---|
+| `standalone` | 普通 B/S 部署（Docker） | 内建本地账号 | 浏览器直连 8080 端口 |
+| `fnos` | 飞牛应用（`.fpk` + Docker） | 飞牛系统用户 | 飞牛统一网关 `/app/alchemist-archive` |
+
+业务模型、权限模型与前端界面完全一致，仅认证与部署适配层不同。
+
+- 前端使用 Vue 3 构建为静态文件，通过 `go:embed` 嵌入后端二进制。
+- 后端同时注册根路径与 `/app/alchemist-archive` 前缀的 API 路由。
+- 数据库仅使用 SQLite，采用纯 Go 驱动，支持 `CGO_ENABLED=0` 构建。
+
+## 二、术语
+
+| 术语 | 说明 |
+|---|---|
+| 档案库 | 备份数据的归集单元，对应后端资源 `archive`，本期仅占位 |
+| 备份任务 | 一次备份的配置与调度单元，本期仅占位 |
+| 备份记录 | 备份任务的执行历史，本期仅占位 |
+| 飞牛用户 | `auth_source=fnos`，按 `X-Trim-Userid` 识别 |
+| 本地用户 | `auth_source=local`，用户名 + 密码登录 |
+| 管理员 | `is_platform_admin=true`，拥有全部权限 |
+| 普通用户 | `is_platform_admin=false`，业务模块只读 |
+
+## 三、认证与用户体系
+
+### 3.1 普通部署模式
+
+- 首次启动进入初始化页，创建固定用户名 `admin` 的管理员账号（可设置显示名与密码）。
+- 关闭自助注册，其他账号由管理员在“用户管理”中创建。
+- 用户名 + 密码登录，密码使用 Argon2id 哈希。
+- 服务端会话表 + 不透明令牌 Cookie（HttpOnly、SameSite=Lax），`COOKIE_SECURE` 可配置。
+- 修改密码后注销本人其他会话。
+- 登录失败限流：同一 IP 15 分钟内最多 5 次失败。
+- 写操作启用 CSRF 双提交校验。
+
+### 3.2 飞牛应用模式
+
+- 后端只监听 Unix Socket，不开放 TCP 端口，不提供登录页、密码、登出。
+- 仅信任飞牛统一网关透传的请求头：
+  - `X-Trim-Userid`：稳定用户标识
+  - `X-Trim-Username`：用户名
+  - `X-Trim-Isadmin`：是否飞牛管理员
+- 首次访问按 `external_uid` 自动创建本地用户记录；后续请求同步用户名与管理员标记。
+- 飞牛管理员自动成为应用管理员；普通飞牛用户默认为普通用户。
+- 飞牛用户的角色由飞牛管理员标记决定，应用内“用户管理”中角色只读。
+- 管理员可禁用普通飞牛用户；飞牛管理员不可在应用内禁用。
+- 缺失身份请求头返回 401；已禁用用户返回 403。
+- 同一飞牛用户名被不同 UID 占用时返回冲突错误并记录日志，不做隐式合并。
+
+### 3.3 用户生命周期
+
+- 本期不提供用户删除，统一使用“禁用”。
+- 普通部署模式下，系统始终至少保留一个可用管理员，禁止禁用或降级最后一个管理员，也禁止管理员禁用自己。
+- 禁用、角色变更在下一次请求立即生效。
+
+## 四、角色与权限
+
+只有两种角色：管理员与普通用户。
+
+| 能力 | 普通用户 | 管理员 |
+|---|---|---|
+| 登录、查看概览 | ✓ | ✓ |
+| 查看档案库 / 备份任务 / 备份记录 | ✓（全局只读） | ✓ |
+| 新建、编辑、删除、执行备份相关操作 | ✗（403） | ✓（框架期 501） |
+| 查看、修改系统设置 | ✗（菜单不可见） | ✓ |
+| 查看、管理用户 | ✗（菜单不可见） | ✓ |
+| 修改本人密码 | ✓（仅普通部署本地账号） | ✓ |
+| 退出登录 | ✓（仅普通部署） | ✓ |
+
+实现原则：
+
+- 前端按角色隐藏菜单与操作按钮；后端对全局管理与写操作强制校验。
+- 全局配置、用户管理属于管理员专属模块；普通用户直接访问 URL 或 API 均返回 403。
+- 业务模块本期只提供查询占位接口；管理员调用写接口返回 501，普通用户返回 403。
+
+## 五、功能模块
+
+| 模块 | 路由 | 可见性 | 框架期内容 |
+|---|---|---|---|
+| 登录 | `/login` | 未登录 | 仅普通部署；飞牛模式显示网关接入提示 |
+| 初始化 | `/setup` | 未初始化 | 仅普通部署；创建初始 `admin` |
+| 概览 | `/dashboard` | 全部登录用户 | 应用信息、当前用户、运行模式、版本、统计卡片 |
+| 档案库管理 | `/archives` | 全部登录用户 | 空状态页面；管理员可见新建按钮 |
+| 备份任务 | `/tasks` | 全部登录用户 | 空状态列表；管理员可见新建按钮 |
+| 备份记录 | `/runs` | 全部登录用户 | 空状态列表 |
+| 系统设置 | `/admin/settings` | 仅管理员 | 可保存的最小全局配置 |
+| 用户管理 | `/admin/users` | 仅管理员 | 列表、创建、角色、禁用/启用、重置密码 |
+| 个人菜单 | 顶栏弹层 | 全部登录用户 | 账号信息；普通部署可修改密码、退出登录 |
+| 404 | 任意未匹配路径 | — | 页面不存在 |
+
+系统设置本期持久化以下字段，明确标注为框架预留项：
+
+- `app_name`：应用显示名称
+- `archive_root`：档案库根目录（默认 `/data/archives`）
+- `retention_days`：备份记录保留天数（默认 90）
+
+## 六、前端设计
+
+| 层 | 技术 |
+|---|---|
+| 框架 | Vue 3 + TypeScript + Vite |
+| UI | Element Plus + Element Plus Icons |
+| 状态 | Pinia |
+| 路由 | Vue Router |
+| 国际化 | vue-i18n（首期仅 `zh-CN`） |
+| 请求 | Axios |
+
+- 布局：PC 端左侧固定导航 + 顶栏；手机端顶栏 + 抽屉导航。
+- 路由守卫：先获取运行模式与初始化状态，再决定跳转初始化页、登录页或应用页。
+- 菜单按角色过滤：“系统设置”“用户管理”仅管理员渲染。
+- 普通用户页面不渲染写操作按钮；管理员可看到按钮，占位操作提示“功能开发中”。
+- 统一请求封装：自动附加 CSRF 头；401 跳登录；403 提示无权限。
+- 使用 `window.__ARCHIVE_BASE__` 与 `<base href>` 兼容飞牛网关子路径。
+- 前端构建产物输出至 `internal/webui/dist/`，由后端内嵌。
+
+## 七、后端设计
+
+```text
+cmd/server             入口、监听模式、优雅退出
+internal/config        配置加载与校验
+internal/model         User / Session / AppSetting
+internal/database      SQLite 连接
+internal/migrations    goose SQL 迁移
+internal/auth         Argon2id、令牌、CSRF
+internal/store         数据访问
+internal/service       认证、用户、设置
+internal/httpapi       路由、中间件、响应、静态资源
+internal/apperr        业务错误码
+internal/i18n          后端错误本地化
+internal/webui         go:embed 前端产物
+internal/app           依赖装配
+```
+
+- 认证中间件按模式二选一：本地会话或飞牛请求头。
+- `RequireAdmin` 中间件保护 `/api/v1/admin/*` 与业务写接口。
+- 错误响应统一为：
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "没有权限执行此操作",
+    "message_key": "errors.forbidden"
+  }
+}
+```
+
+- 成功响应直接返回业务对象或列表；分页列表统一 `{ items, total, page, page_size }`。
+- 日志使用 `slog`，支持 JSON / 文本格式，不输出密码、令牌、Cookie。
+
+## 八、数据模型
+
+本期仅建立框架所需表，不建备份业务表。
+
+| 表 | 关键字段 |
+|---|---|
+| `users` | `id`、`auth_source`、`external_uid`、`username`、`display_name`、`password_hash`、`is_platform_admin`、`is_disabled`、`last_login_at`、时间戳 |
+| `sessions` | `id`、`user_id`、`token_hash`、`expires_at`、`last_seen_at`、`ip`、`user_agent`、`created_at` |
+| `app_settings` | `key`、`value`、`updated_by`、`updated_at` |
+
+约束：
+
+- `users`：`(auth_source, username)` 唯一，`(auth_source, external_uid)` 唯一（非空时）。
+- `sessions.token_hash` 唯一，过期会话启动时清理。
+- `app_settings.key` 主键。
+
+## 九、接口骨架
+
+公共接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/system/public-info` | 运行模式、是否已初始化、版本、应用名 |
+| POST | `/api/v1/setup/admin` | 普通部署首次初始化 |
+| POST | `/api/v1/auth/login` | 普通部署登录 |
+| GET | `/healthz` | 健康检查 |
+
+登录后接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/me` | 当前用户、角色、模式 |
+| POST | `/api/v1/auth/logout` | 普通部署登出 |
+| POST | `/api/v1/auth/password` | 修改本人密码（普通部署本地账号） |
+| GET | `/api/v1/archives` | 档案库占位列表 |
+| GET | `/api/v1/backup-tasks` | 备份任务占位列表 |
+| GET | `/api/v1/backup-runs` | 备份记录占位列表 |
+
+管理员接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/admin/users` | 用户列表，支持搜索与分页 |
+| POST | `/api/v1/admin/users` | 创建本地用户（仅普通部署） |
+| PATCH | `/api/v1/admin/users/:id` | 显示名、角色、禁用状态 |
+| POST | `/api/v1/admin/users/:id/password` | 管理员重置本地账号密码 |
+| GET | `/api/v1/admin/settings` | 读取全局配置 |
+| PUT | `/api/v1/admin/settings` | 保存全局配置 |
+
+业务写接口（占位）：档案库与备份任务的创建、修改、删除、执行接口，普通用户 403，管理员 501 `NOT_IMPLEMENTED`。
+
+所有路由同时注册根路径与 `/app/alchemist-archive` 前缀。普通部署写接口启用 CSRF；飞牛模式仅监听 Socket，不启用 CSRF。
+
+## 十、部署方案
+
+### 普通部署
+
+- 多阶段 Docker 构建：Node 构建前端 → Go 编译 → Alpine 运行。
+- 非 root 用户（UID 10001），`/data` 为数据卷。
+- 提供 `deploy/bs/docker-compose.yaml` 与 `.env.example`。
+
+### 飞牛应用
+
+- `manifest` 声明应用名、显示名、版本与启动入口。
+- `ui/config` 注册 `gatewayPrefix=/app/alchemist-archive`、`gatewaySocket=app.sock`。
+- Docker Compose 使用 `APP_MODE=fnos`，挂载 `TRIM_APPDEST` 与 `TRIM_PKGVAR`。
+- 提供安装、配置、升级、卸载生命周期脚本与应用图标。
+
+### 配置项
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `APP_MODE` | `standalone` | `standalone` / `fnos` |
+| `HTTP_ADDR` | `:8080` | 普通部署监听地址 |
+| `APP_SOCKET` | `/run/archive/app.sock` | 飞牛模式 Socket |
+| `DATA_DIR` | `/data` | 数据根目录 |
+| `DB_PATH` | `$DATA_DIR/db/archive.db` | SQLite 路径 |
+| `SESSION_TTL` | `168h` | 本地会话有效期 |
+| `COOKIE_SECURE` | `false` | HTTPS 部署建议开启 |
+| `LOG_LEVEL` / `LOG_FORMAT` | `info` / `json` | 日志配置 |
+| `I18N_DEFAULT` | `zh-CN` | 默认语言 |
+| `ARCHIVE_CONFIG` | 空 | 可选 YAML 配置文件 |
+| `DEV_FNOS_HTTP_ADDR` | 空 | 仅开发调试用 |
+
+## 十一、安全设计
+
+- 普通部署：Argon2id 密码哈希、HttpOnly 会话 Cookie、CSRF 双提交、登录限流。
+- 飞牛模式：只监听 Unix Socket；只在 `fnos` 模式下信任 `X-Trim-*` 请求头。
+- 管理员接口与业务写接口均在服务端校验角色。
+- 禁用用户立即失效；修改密码注销其他会话。
+- 日志与错误响应不包含密码、令牌、密钥。
+
+## 十二、测试范围
+
+- 密码哈希与校验、令牌与 CSRF。
+- 配置默认值与合法性。
+- 普通部署初始化、登录、用户管理、最后一个管理员保护。
+- 飞牛用户自动建档、管理员自动授权、用户名冲突、禁用拦截。
+- 权限矩阵：普通用户访问管理员接口 403；写接口 403；管理员写接口 501。
+- 系统设置读写与校验。
+
+## 十三、本期范围
+
+**包含**
+
+- 双模式认证与部署适配
+- 用户管理、角色与权限骨架
+- 概览、档案库管理、备份任务、备份记录占位页面
+- 系统设置最小持久化
+- Docker、Compose、飞牛应用包、构建脚本、文档、测试
+- 中文 README 重写
+
+**不包含**
+
+- 实际备份引擎（文件扫描、复制、调度、快照、去重、恢复、保留策略）
+- 档案库、备份任务、备份记录的数据库表与真实接口
+- 通知、告警、多语言、PostgreSQL、对象存储
+- 用户删除、自助注册

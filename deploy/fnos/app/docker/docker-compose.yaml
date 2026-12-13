@@ -1,0 +1,14 @@
+services:
+  alchemist-archive:
+    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-0}"
+    container_name: alchemist-archive
+    restart: unless-stopped
+    environment:
+      APP_MODE: fnos
+      APP_SOCKET: /run/archive/app.sock
+      DATA_DIR: /data
+      DB_PATH: /data/db/archive.db
+      TZ: "${TRIM_SYS_TIMEZONE:-Asia/Shanghai}"
+    volumes:
+      - "${TRIM_APPDEST}:/run/archive"
+      - "${TRIM_PKGVAR}:/data"

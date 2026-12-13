@@ -1,0 +1,70 @@
+package httpapi
+
+import (
+	"log/slog"
+
+	"github.com/gin-gonic/gin"
+
+	"gitee.com/eastsirius/alchemist-archive/internal/config"
+	bizI18n "gitee.com/eastsirius/alchemist-archive/internal/i18n"
+	"gitee.com/eastsirius/alchemist-archive/internal/service"
+)
+
+// New 创建 HTTP 路由。
+func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log *slog.Logger) *gin.Engine {
+	h := &Handler{
+		cfg:     cfg,
+		svc:     svc,
+		i18n:    i18nSvc,
+		log:     log,
+		limiter: newLoginLimiter(),
+	}
+
+	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
+	r.Use(gin.Recovery(), requestLogger(log), h.localeMiddleware())
+
+	for _, prefix := range []string{"", GatewayPrefix} {
+		api := r.Group(prefix + "/api/v1")
+		api.GET("/system/public-info", h.publicInfo)
+		api.POST("/setup/admin", h.setupAdmin)
+		api.POST("/auth/login", h.login)
+
+		authed := api.Group("")
+		authed.Use(h.authMiddleware())
+		if cfg.AppMode == config.ModeStandalone {
+			authed.Use(h.csrfMiddleware())
+		}
+		authed.GET("/me", h.me)
+		authed.POST("/auth/logout", h.logout)
+		authed.POST("/auth/password", h.changePassword)
+
+		authed.GET("/archives", h.listArchives)
+		authed.GET("/backup-tasks", h.listBackupTasks)
+		authed.GET("/backup-runs", h.listBackupRuns)
+
+		admin := authed.Group("/admin")
+		admin.Use(h.requireAdmin())
+		admin.GET("/users", h.listUsers)
+		admin.POST("/users", h.createUser)
+		admin.PATCH("/users/:id", h.updateUser)
+		admin.POST("/users/:id/password", h.resetUserPassword)
+		admin.GET("/settings", h.getSettings)
+		admin.PUT("/settings", h.updateSettings)
+
+		writes := authed.Group("")
+		writes.Use(h.requireAdmin())
+		writes.POST("/archives", h.notImplemented)
+		writes.PATCH("/archives/:id", h.notImplemented)
+		writes.DELETE("/archives/:id", h.notImplemented)
+		writes.POST("/backup-tasks", h.notImplemented)
+		writes.PATCH("/backup-tasks/:id", h.notImplemented)
+		writes.DELETE("/backup-tasks/:id", h.notImplemented)
+		writes.POST("/backup-tasks/:id/run", h.notImplemented)
+
+		r.GET(prefix+"/healthz", h.health)
+	}
+
+	r.NoRoute(h.serveStatic)
+	return r
+}

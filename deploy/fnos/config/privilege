@@ -1,0 +1,7 @@
+{
+  "defaults": {
+    "run-as": "package"
+  },
+  "username": "alchemist-archive",
+  "groupname": "alchemist-archive"
+}
