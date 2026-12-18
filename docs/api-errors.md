@@ -59,3 +59,9 @@
 - 管理员调用尚未实现的备份任务写接口，返回 `501 NOT_IMPLEMENTED`。
 - 飞牛模式认证失败返回 401；用户被禁用返回 403 `DISABLED`。
 - 普通部署写操作缺少或错误的 CSRF 令牌返回 403 `CSRF`。
+
+## 版本删除说明
+
+- `POST /api/v1/archives/{id}/versions/delete` 为异步任务，校验通过返回 `202`。
+- 删除执行失败（已自动回滚）不通过 HTTP 同步返回，记录在档案库操作历史 `backup.delete` 日志的 `status=failed` 与 `error_message` 中。
+- 删除执行期间再次触发备份、修改/删除档案库或再次删除版本返回 `409 ARCHIVE_BUSY`。

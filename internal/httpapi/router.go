@@ -65,6 +65,7 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		writes.PATCH("/archives/:id", h.updateArchive)
 		writes.DELETE("/archives/:id", h.deleteArchive)
 		writes.POST("/archives/:id/backups", h.startArchiveBackup)
+		writes.POST("/archives/:id/versions/delete", h.deleteArchiveVersions)
 		writes.POST("/backup-tasks", h.notImplemented)
 		writes.PATCH("/backup-tasks/:id", h.notImplemented)
 		writes.DELETE("/backup-tasks/:id", h.notImplemented)

@@ -66,6 +66,7 @@ export interface Archive {
   last_backup_status: BackupStatus
   last_backup_error: string
   backing_up: boolean
+  deleting_versions: boolean
   latest_dir_name: string
   stats: ArchiveStats | null
   created_by: number

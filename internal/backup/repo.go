@@ -720,3 +720,148 @@ func nullableVersion(v *int64) any {
 	}
 	return *v
 }
+
+func insertFilesTx(tx *sql.Tx, files []FileRecord) error {
+	now := time.Now().UTC()
+	for _, f := range files {
+		created := f.CreatedAt
+		if created.IsZero() {
+			created = now
+		}
+		updated := f.UpdatedAt
+		if updated.IsZero() {
+			updated = now
+		}
+		storagePath := f.StoragePath
+		if storagePath == "" {
+			storagePath = f.RelPath
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO files (
+				rel_path, size, file_hash, birth_time_ns, mtime_ns, mode,
+				content_version, storage_path, created_at_ns, updated_at_ns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			f.RelPath, f.Size, f.FileHash, f.BirthTimeNS, f.MtimeNS, f.Mode,
+			f.ContentVersion, storagePath, created.UTC().UnixNano(), updated.UTC().UnixNano(),
+		); err != nil {
+			return fmt.Errorf("写入文件记录失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func insertLogTx(tx *sql.Tx, log LogInput) error {
+	detail, err := encodeDetail(log.Detail)
+	if err != nil {
+		return err
+	}
+	createdAt := log.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO operation_logs (
+			op_type, version_no, status, operator_id, operator_name,
+			detail, error_message, created_at_ns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		log.OpType, nullableVersion(log.VersionNo), log.Status, log.OperatorID,
+		log.OperatorName, detail, log.ErrorMessage, createdAt.UTC().UnixNano(),
+	); err != nil {
+		return fmt.Errorf("写入操作日志失败: %w", err)
+	}
+	return nil
+}
+
+// DeleteVersionAndUpdate 在主数据库中删除非最新版本记录，重映射文件引用并更新后继版本物理统计。
+func (r *Repo) DeleteVersionAndUpdate(deletedVersion int64, storageMap map[string]string, destVersion int64, addCount, addSize int64) error {
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM versions WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除版本记录失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM file_changes WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除版本变更记录失败: %w", err)
+	}
+	for oldPath, newPath := range storageMap {
+		if _, err := tx.Exec(`
+			UPDATE files SET content_version = ?, storage_path = ?
+			WHERE content_version = ? AND storage_path = ?`,
+			destVersion, newPath, deletedVersion, oldPath,
+		); err != nil {
+			return fmt.Errorf("更新文件引用失败: %w", err)
+		}
+	}
+	if destVersion > 0 && (addCount > 0 || addSize > 0) {
+		if _, err := tx.Exec(`
+			UPDATE versions SET
+				physical_file_count = physical_file_count + ?,
+				physical_file_size = physical_file_size + ?
+			WHERE version_no = ?`, addCount, addSize, destVersion); err != nil {
+			return fmt.Errorf("更新物理统计失败: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteLatestVersionAndRestore 删除最新版本记录，并将主数据库文件列表回退到新的最新版本状态。
+func (r *Repo) DeleteLatestVersionAndRestore(deletedVersion int64, files []FileRecord, newCurrentVersion int64) error {
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM versions WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除版本记录失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM file_changes WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除版本变更记录失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM files`); err != nil {
+		return fmt.Errorf("清理文件列表失败: %w", err)
+	}
+	if err := insertFilesTx(tx, files); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO meta (key, value) VALUES ('current_version', ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		fmt.Sprintf("%d", newCurrentVersion),
+	); err != nil {
+		return fmt.Errorf("更新备份数据库元信息失败: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ResetAllVersions 删除全部版本：清空版本、文件与变更数据，保留元信息与操作日志。
+func (r *Repo) ResetAllVersions(log LogInput) error {
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM files`); err != nil {
+		return fmt.Errorf("清理文件列表失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM versions`); err != nil {
+		return fmt.Errorf("清理版本列表失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM file_changes`); err != nil {
+		return fmt.Errorf("清理变更记录失败: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO meta (key, value) VALUES ('current_version', '0')
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+	); err != nil {
+		return fmt.Errorf("更新备份数据库元信息失败: %w", err)
+	}
+	if err := insertLogTx(tx, log); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

@@ -36,6 +36,7 @@ type ArchiveView struct {
 	LastBackupStatus string        `json:"last_backup_status"`
 	LastBackupError  string        `json:"last_backup_error"`
 	BackingUp        bool          `json:"backing_up"`
+	DeletingVersions bool          `json:"deleting_versions"`
 	LatestDirName    string        `json:"latest_dir_name"`
 	Stats            *backup.Stats `json:"stats"`
 	CreatedBy        int64         `json:"created_by"`
@@ -149,7 +150,7 @@ func (s *Service) UpdateArchive(ctx context.Context, actor *model.User, id int64
 	if err != nil {
 		return nil, err
 	}
-	if s.backups.IsRunning(id) {
+	if s.backups.IsRunning(id) || s.backups.IsDeleting(id) {
 		return nil, apperr.ArchiveBusy
 	}
 
@@ -276,7 +277,7 @@ func (s *Service) DeleteArchive(ctx context.Context, id int64, deleteBackupData 
 	if err != nil {
 		return err
 	}
-	if s.backups.IsRunning(id) {
+	if s.backups.IsRunning(id) || s.backups.IsDeleting(id) {
 		return apperr.ArchiveBusy
 	}
 	if deleteBackupData {
@@ -391,6 +392,7 @@ func (s *Service) buildArchiveView(archive *model.Archive) ArchiveView {
 		LastBackupStatus: archive.LastBackupStatus,
 		LastBackupError:  archive.LastBackupError,
 		BackingUp:        s.backups.IsRunning(archive.ID),
+		DeletingVersions: s.backups.IsDeleting(archive.ID),
 		CreatedBy:        archive.CreatedBy,
 		UpdatedBy:        archive.UpdatedBy,
 		CreatedAt:        archive.CreatedAt,

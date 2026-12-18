@@ -24,8 +24,12 @@ type Snapshot struct {
 	hasStoragePath bool
 }
 
-// OpenSnapshot 打开指定版本的快照数据库。
+// OpenSnapshot 打开指定版本的快照数据库（只读）。
 func OpenSnapshot(backupDir string, versionNo int64) (*Snapshot, error) {
+	return openSnapshot(backupDir, versionNo, true)
+}
+
+func openSnapshot(backupDir string, versionNo int64, readOnly bool) (*Snapshot, error) {
 	repo, err := OpenRepo(backupDir)
 	if err != nil {
 		return nil, err
@@ -48,10 +52,13 @@ func OpenSnapshot(backupDir string, versionNo int64) (*Snapshot, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	for _, pragma := range []string{
-		"PRAGMA busy_timeout = 5000",
-		"PRAGMA query_only = ON",
-	} {
+	pragmas := []string{"PRAGMA busy_timeout = 5000"}
+	if readOnly {
+		pragmas = append(pragmas, "PRAGMA query_only = ON")
+	} else {
+		pragmas = append(pragmas, "PRAGMA journal_mode = DELETE", "PRAGMA synchronous = FULL")
+	}
+	for _, pragma := range pragmas {
 		if _, err := db.Exec(pragma); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("打开版本快照失败: %w", err)
@@ -69,6 +76,11 @@ func OpenSnapshot(backupDir string, versionNo int64) (*Snapshot, error) {
 		dirName:        version.DirName,
 		hasStoragePath: hasStoragePath,
 	}, nil
+}
+
+// openSnapshotForUpdate 以可写方式打开指定版本快照数据库。
+func openSnapshotForUpdate(backupDir string, versionNo int64) (*Snapshot, error) {
+	return openSnapshot(backupDir, versionNo, false)
 }
 
 func snapshotHasColumn(db *sql.DB, table, column string) (bool, error) {
@@ -239,4 +251,57 @@ func (s *Snapshot) ListDir(relPath string) ([]DirEntry, error) {
 	sort.Slice(dirList, func(i, j int) bool { return dirList[i].Name < dirList[j].Name })
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	return append(dirList, files...), nil
+}
+
+// FilesByContentVersion 返回快照中内容存储于指定版本的文件记录。
+func (s *Snapshot) FilesByContentVersion(versionNo int64) ([]FileRecord, error) {
+	rows, err := s.db.Query("SELECT "+s.fileSelectColumns()+" FROM files WHERE content_version = ? ORDER BY rel_path ASC", versionNo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := make([]FileRecord, 0)
+	for rows.Next() {
+		f, err := scanSnapshotFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, *f)
+	}
+	return files, rows.Err()
+}
+
+// ApplyDeletion 在单个事务内从快照中移除被删版本记录、重映射文件引用并更新后继版本物理统计。
+func (s *Snapshot) ApplyDeletion(deletedVersion int64, storageMap map[string]string, destVersion int64, addCount, addSize int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM versions WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除快照版本记录失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM file_changes WHERE version_no = ?`, deletedVersion); err != nil {
+		return fmt.Errorf("删除快照变更记录失败: %w", err)
+	}
+	for oldPath, newPath := range storageMap {
+		if _, err := tx.Exec(`
+			UPDATE files SET content_version = ?, storage_path = ?
+			WHERE content_version = ? AND storage_path = ?`,
+			destVersion, newPath, deletedVersion, oldPath,
+		); err != nil {
+			return fmt.Errorf("更新快照文件引用失败: %w", err)
+		}
+	}
+	if destVersion > 0 && (addCount > 0 || addSize > 0) {
+		if _, err := tx.Exec(`
+			UPDATE versions SET
+				physical_file_count = physical_file_count + ?,
+				physical_file_size = physical_file_size + ?
+			WHERE version_no = ?`, addCount, addSize, destVersion); err != nil {
+			return fmt.Errorf("更新快照物理统计失败: %w", err)
+		}
+	}
+	return tx.Commit()
 }

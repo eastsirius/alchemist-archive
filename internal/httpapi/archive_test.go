@@ -34,6 +34,7 @@ type archiveView struct {
 	LastBackupStatus string        `json:"last_backup_status"`
 	LastBackupError  string        `json:"last_backup_error"`
 	BackingUp        bool          `json:"backing_up"`
+	DeletingVersions bool          `json:"deleting_versions"`
 	LatestDirName    string        `json:"latest_dir_name"`
 	Stats            *archiveStats `json:"stats"`
 }

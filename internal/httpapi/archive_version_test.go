@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gitee.com/eastsirius/alchemist-archive/internal/config"
 )
@@ -374,5 +375,208 @@ func TestArchiveVersionViewing(t *testing.T) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatalf("历史响应 JSON 解析失败: %v", err)
+	}
+}
+
+func waitVersionDeleteDone(t *testing.T, s *testServer, client *http.Client, archiveID int64) archiveView {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, data := s.do(t, client, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d", archiveID), nil, nil, false)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("读取档案库失败: %d %s", resp.StatusCode, data)
+		}
+		view := decode[archiveView](t, data)
+		if !view.DeletingVersions {
+			return view
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("等待版本删除完成超时")
+	return archiveView{}
+}
+
+func requestVersionDelete(t *testing.T, s *testServer, client *http.Client, archiveID int64, versions []int64) *http.Response {
+	t.Helper()
+	resp, _ := s.do(t, client, http.MethodPost, fmt.Sprintf("/api/v1/archives/%d/versions/delete", archiveID),
+		map[string]any{"versions": versions}, nil, true)
+	return resp
+}
+
+func TestArchiveVersionDeleteFlow(t *testing.T) {
+	s := newTestServer(t, config.ModeStandalone)
+	admin := setupAdmin(t, s)
+	alice := setupNormalUser(t, s, admin)
+
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	backupDir := filepath.Join(root, "backup")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatalf("创建数据目录失败: %v", err)
+	}
+	resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
+		"name": "版本删除测试", "data_dir": dataDir, "backup_dir": backupDir,
+	}, nil, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("创建档案库失败: %d %s", resp.StatusCode, data)
+	}
+	arch := decode[archiveView](t, data)
+	archID := arch.ID
+
+	// 无版本时删除返回 409
+	resp = requestVersionDelete(t, s, admin, archID, []int64{1})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("无版本删除应 409，实际 %d", resp.StatusCode)
+	}
+
+	// v1
+	writeDataFile(t, dataDir, "docs/a.txt", "A1")
+	writeDataFile(t, dataDir, "docs/old.txt", "MOVE")
+	writeDataFile(t, dataDir, "keep.txt", "K")
+	triggerBackupAndWait(t, s, admin, archID, 1)
+	// v2：修改 a、重命名 old->new
+	writeDataFile(t, dataDir, "docs/a.txt", "A2-long")
+	if err := os.Rename(filepath.Join(dataDir, "docs", "old.txt"), filepath.Join(dataDir, "docs", "new.txt")); err != nil {
+		t.Fatalf("重命名失败: %v", err)
+	}
+	triggerBackupAndWait(t, s, admin, archID, 2)
+	// v3：新增 last.txt
+	writeDataFile(t, dataDir, "last.txt", "LAST")
+	triggerBackupAndWait(t, s, admin, archID, 3)
+
+	// 普通用户 403
+	resp = requestVersionDelete(t, s, alice, archID, []int64{2})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("普通用户删除版本应 403，实际 %d", resp.StatusCode)
+	}
+	// 校验
+	resp = requestVersionDelete(t, s, admin, archID, []int64{})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("空版本列表应 400，实际 %d", resp.StatusCode)
+	}
+	resp = requestVersionDelete(t, s, admin, archID, []int64{-1})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("非法版本号应 400，实际 %d", resp.StatusCode)
+	}
+	resp = requestVersionDelete(t, s, admin, archID, []int64{99})
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("不存在版本应 404，实际 %d", resp.StatusCode)
+	}
+	// 确认校验失败无副作用
+	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions", archID), nil, nil, false)
+	if list := decode[versionListResponse](t, data); list.Total != 3 {
+		t.Fatalf("校验失败后版本总数应仍为 3: %+v", list)
+	}
+
+	// 删除中间版本 2
+	resp = requestVersionDelete(t, s, admin, archID, []int64{2})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("提交删除版本应 202，实际 %d", resp.StatusCode)
+	}
+	view := waitVersionDeleteDone(t, s, admin, archID)
+	if view.LastVersion != 3 || view.DeletingVersions {
+		t.Fatalf("删除中间版本后档案库状态错误: %+v", view)
+	}
+
+	resp, data = s.do(t, alice, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions", archID), nil, nil, false)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("删除后版本列表状态码 = %d", resp.StatusCode)
+	}
+	list := decode[versionListResponse](t, data)
+	if list.Total != 2 || list.Items[0].VersionNo != 3 || list.Items[1].VersionNo != 1 {
+		t.Fatalf("删除中间版本后列表错误: %+v", list)
+	}
+
+	// 版本 3 统计包含迁入文件（last.txt 4 + a.txt 7）
+	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions/3", archID), nil, nil, false)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("版本 3 详情失败: %d %s", resp.StatusCode, data)
+	}
+	v3 := decode[versionView](t, data)
+	if v3.PhysicalFileCount != 2 || v3.PhysicalFileSize != 11 {
+		t.Fatalf("版本 3 物理统计应包含迁入文件: %+v", v3)
+	}
+
+	// 版本 2 已不可访问
+	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions/2", archID), nil, nil, false)
+	if resp.StatusCode != http.StatusNotFound || errorCode(t, data) != "ARCHIVE_VERSION_NOT_FOUND" {
+		t.Fatalf("已删版本详情应 404，实际 %d %s", resp.StatusCode, data)
+	}
+
+	// 版本 3 下载依赖迁入内容的文件
+	u := fmt.Sprintf("/api/v1/archives/%d/versions/3/download?path=%s", archID, url.QueryEscape("docs/a.txt"))
+	resp, body := s.do(t, alice, http.MethodGet, u, nil, nil, false)
+	if resp.StatusCode != http.StatusOK || string(body) != "A2-long" {
+		t.Fatalf("删除中间版本后下载版本 3 文件失败: %d %q", resp.StatusCode, string(body))
+	}
+	// 版本 3 目录浏览（逻辑路径不含 .carried）
+	u = fmt.Sprintf("/api/v1/archives/%d/versions/3/files?path=docs", archID)
+	resp, data = s.do(t, admin, http.MethodGet, u, nil, nil, false)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("版本 3 目录浏览失败: %d %s", resp.StatusCode, data)
+	}
+	dir := decode[dirListingResponse](t, data)
+	if len(dir.Items) != 2 || dir.Items[0].Name != "a.txt" || dir.Items[1].Name != "new.txt" {
+		t.Fatalf("版本 3 目录条目错误: %+v", dir.Items)
+	}
+
+	// 操作历史存在删除成功记录
+	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/operations?page=1&page_size=5", archID), nil, nil, false)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("操作历史读取失败: %d %s", resp.StatusCode, data)
+	}
+	ops := decode[operationListResponse](t, data)
+	if len(ops.Items) == 0 || ops.Items[0].OpType != "backup.delete" || ops.Items[0].Status != "success" {
+		t.Fatalf("应记录删除成功日志: %+v", ops.Items)
+	}
+
+	// 删除最新版本 3，档案库 last_version 回退到 1
+	resp = requestVersionDelete(t, s, admin, archID, []int64{3})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("删除最新版本应 202，实际 %d", resp.StatusCode)
+	}
+	view = waitVersionDeleteDone(t, s, admin, archID)
+	if view.LastVersion != 1 {
+		t.Fatalf("删除最新版本后 last_version = %d, want 1", view.LastVersion)
+	}
+	resp, data = s.do(t, alice, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions", archID), nil, nil, false)
+	list = decode[versionListResponse](t, data)
+	if list.Total != 1 || list.Items[0].VersionNo != 1 {
+		t.Fatalf("仅剩版本 1: %+v", list)
+	}
+	// 版本 1 仍可下载
+	u = fmt.Sprintf("/api/v1/archives/%d/versions/1/download?path=%s", archID, url.QueryEscape("docs/old.txt"))
+	resp, body = s.do(t, alice, http.MethodGet, u, nil, nil, false)
+	if resp.StatusCode != http.StatusOK || string(body) != "MOVE" {
+		t.Fatalf("删除最新版本后版本 1 下载失败: %d %q", resp.StatusCode, string(body))
+	}
+
+	// 删除全部剩余版本 [1]
+	resp = requestVersionDelete(t, s, admin, archID, []int64{1})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("删除全部版本应 202，实际 %d", resp.StatusCode)
+	}
+	view = waitVersionDeleteDone(t, s, admin, archID)
+	if view.LastVersion != 0 || view.LastBackupAt != nil || view.LastBackupStatus != "" {
+		t.Fatalf("全删后档案库状态应重置: %+v", view)
+	}
+	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d/versions", archID), nil, nil, false)
+	if list := decode[versionListResponse](t, data); list.Total != 0 {
+		t.Fatalf("全删后版本列表应为空: %+v", list)
+	}
+	// 版本目录与删除数据库备份已清空
+	entries, _ := os.ReadDir(backupDir)
+	for _, entry := range entries {
+		if entry.Name() == ".db-backups" || entry.Name() == ".delete-staging" {
+			t.Fatalf("全删后不应保留 %s", entry.Name())
+		}
+		if entry.IsDir() {
+			t.Fatalf("全删后不应保留版本目录: %s", entry.Name())
+		}
+	}
+	// 再删返回 409
+	resp = requestVersionDelete(t, s, admin, archID, []int64{1})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("无版本再次删除应 409，实际 %d", resp.StatusCode)
 	}
 }

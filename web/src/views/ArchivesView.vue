@@ -61,13 +61,13 @@
               <el-button link type="primary" @click="openDetail(row)">{{ t('archives.view') }}</el-button>
               <el-button link type="primary" @click="openVersions(row)">{{ t('archiveVersions.viewBackups') }}</el-button>
               <template v-if="auth.isAdmin">
-                <el-button link type="primary" :disabled="row.backing_up" @click="triggerBackup(row)">
+                <el-button link type="primary" :disabled="row.backing_up || row.deleting_versions" @click="triggerBackup(row)">
                   {{ t('archives.backupNow') }}
                 </el-button>
-                <el-button link type="primary" :disabled="row.backing_up" @click="openEdit(row)">
+                <el-button link type="primary" :disabled="row.backing_up || row.deleting_versions" @click="openEdit(row)">
                   {{ t('archives.editAction') }}
                 </el-button>
-                <el-button link type="danger" :disabled="row.backing_up" @click="openDelete(row)">
+                <el-button link type="danger" :disabled="row.backing_up || row.deleting_versions" @click="openDelete(row)">
                   {{ t('archives.deleteAction') }}
                 </el-button>
               </template>
@@ -118,13 +118,13 @@
                 {{ t('archiveVersions.viewBackups') }}
               </el-button>
               <template v-if="auth.isAdmin">
-                <el-button size="small" type="primary" :disabled="row.backing_up" @click="triggerBackup(row)">
+                <el-button size="small" type="primary" :disabled="row.backing_up || row.deleting_versions" @click="triggerBackup(row)">
                   {{ t('archives.backupNow') }}
                 </el-button>
-                <el-button size="small" :disabled="row.backing_up" @click="openEdit(row)">
+                <el-button size="small" :disabled="row.backing_up || row.deleting_versions" @click="openEdit(row)">
                   {{ t('archives.editAction') }}
                 </el-button>
-                <el-button size="small" type="danger" plain :disabled="row.backing_up" @click="openDelete(row)">
+                <el-button size="small" type="danger" plain :disabled="row.backing_up || row.deleting_versions" @click="openDelete(row)">
                   {{ t('archives.deleteAction') }}
                 </el-button>
               </template>
@@ -392,7 +392,10 @@ async function load(silent = false) {
 }
 
 function syncPolling() {
-  const anyRunning = archives.value.some((item) => item.backing_up) || !!detail.value?.backing_up
+  const anyRunning =
+    archives.value.some((item) => item.backing_up || item.deleting_versions) ||
+    !!detail.value?.backing_up ||
+    !!detail.value?.deleting_versions
   if (anyRunning && !pollTimer) {
     pollTimer = window.setInterval(pollTick, 1000)
   } else if (!anyRunning && pollTimer) {
@@ -428,7 +431,7 @@ function onSizeChange() {
 }
 
 function statusType(row: Archive): 'warning' | 'success' | 'danger' | 'info' {
-  if (row.backing_up) {
+  if (row.backing_up || row.deleting_versions) {
     return 'warning'
   }
   if (row.last_backup_status === 'success') {
@@ -443,6 +446,9 @@ function statusType(row: Archive): 'warning' | 'success' | 'danger' | 'info' {
 function statusLabel(row: Archive): string {
   if (row.backing_up) {
     return t('archives.statusRunning')
+  }
+  if (row.deleting_versions) {
+    return t('archives.statusDeletingVersions')
   }
   if (row.last_backup_status === 'success') {
     return t('archives.statusSuccess')
@@ -748,12 +754,18 @@ function opLabel(type: string): string {
       return t('archives.opUpdate')
     case 'backup.create':
       return t('archives.opBackup')
+    case 'backup.delete':
+      return t('archives.opDelete')
     default:
       return type
   }
 }
 
 function opSummary(row: ArchiveOperation): string {
+  const deleted = row.detail?.deleted_versions as number[] | undefined
+  if (deleted && deleted.length > 0) {
+    return deleted.map((v) => `#${v}`).join(', ')
+  }
   const stats = row.detail?.stats as Record<string, number> | undefined
   if (!stats) {
     return '—'

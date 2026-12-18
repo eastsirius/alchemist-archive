@@ -29,6 +29,14 @@
       </el-card>
 
       <template v-else>
+        <el-alert
+          v-if="isDeleting"
+          class="deleting-alert"
+          type="info"
+          :closable="false"
+          :title="t('archiveVersions.deletingHint')"
+        />
+
         <div class="versions-toolbar">
           <el-select
             v-model="selectedVersionNo"
@@ -50,13 +58,34 @@
           <el-button v-if="hasMoreVersions" :loading="loadingVersions" @click="loadMoreVersions">
             {{ t('archiveVersions.loadMoreVersions') }}
           </el-button>
+          <el-button
+            v-if="auth.isAdmin"
+            type="danger"
+            plain
+            :disabled="isDeleting || versions.length === 0"
+            @click="openBatchDelete"
+          >
+            {{ t('archiveVersions.deleteVersions') }}
+          </el-button>
         </div>
 
         <el-card v-if="versionDetail" v-loading="loadingVersion" shadow="never" class="section-card">
           <template #header>
             <div class="card-header">
               <span class="card-title">{{ t('archiveVersions.backupDetails') }} · #{{ versionDetail.version_no }}</span>
-              <span class="sub-text">{{ versionDetail.dir_name }}</span>
+              <div class="card-header-actions">
+                <span class="sub-text">{{ versionDetail.dir_name }}</span>
+                <el-button
+                  v-if="auth.isAdmin"
+                  size="small"
+                  type="danger"
+                  plain
+                  :disabled="isDeleting"
+                  @click="confirmDeleteSingle(versionDetail)"
+                >
+                  {{ t('archiveVersions.deleteVersion') }}
+                </el-button>
+              </div>
             </div>
           </template>
           <el-descriptions :column="isMobile ? 1 : 2" border>
@@ -212,6 +241,63 @@
       </template>
     </template>
 
+    <el-dialog
+      v-model="batchVisible"
+      :title="t('archiveVersions.batchDeleteTitle')"
+      :width="isMobile ? '92%' : '680px'"
+    >
+      <p class="batch-hint">{{ t('archiveVersions.batchSelectHint') }}</p>
+      <el-alert
+        v-if="allVersionsSelected"
+        class="batch-alert"
+        type="warning"
+        :closable="false"
+        :title="t('archiveVersions.deleteAllWarning')"
+      />
+      <el-table
+        v-loading="batchLoading"
+        :data="allVersions"
+        size="small"
+        stripe
+        max-height="360"
+        @selection-change="onBatchSelectionChange"
+      >
+        <el-table-column type="selection" width="46" />
+        <el-table-column :label="t('archiveVersions.version')" width="80">
+          <template #default="{ row }">#{{ row.version_no }}</template>
+        </el-table-column>
+        <el-table-column :label="t('archiveVersions.triggerType')" width="90">
+          <template #default="{ row }">{{ triggerTypeLabel(row.trigger_type) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('archiveVersions.createdAt')" min-width="160">
+          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('archiveVersions.totalFiles')" width="100">
+          <template #default="{ row }">{{ row.total_files }}</template>
+        </el-table-column>
+        <el-table-column :label="t('archiveVersions.physicalFileCount')" width="110">
+          <template #default="{ row }">
+            {{ row.physical_file_count }} / {{ formatSize(row.physical_file_size) }}
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!batchLoading && allVersions.length === 0" :description="t('archiveVersions.batchEmpty')" />
+      <p class="batch-selected">
+        {{ t('archiveVersions.selectedCount', { count: batchSelection.length }) }}
+      </p>
+      <template #footer>
+        <el-button @click="batchVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button
+          type="danger"
+          :loading="deleteSubmitting"
+          :disabled="batchSelection.length === 0 || isDeleting"
+          @click="confirmBatchDelete"
+        >
+          {{ t('archiveVersions.deleteVersions') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer
       v-model="historyVisible"
       :title="t('archiveVersions.fileHistory')"
@@ -269,12 +355,13 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Document, Download, Folder, Refresh } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { archiveApi } from '@/api'
 import { errorMessage } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import type {
   Archive,
   ArchiveFileEntry,
@@ -287,6 +374,7 @@ import type {
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 const archiveId = computed(() => Number(route.params.id))
 const archive = ref<Archive | null>(null)
@@ -335,6 +423,20 @@ const historyPath = ref('')
 const historyItems = ref<ArchiveFileHistoryItem[]>([])
 const historyLoading = ref(false)
 
+const deleting = ref(false)
+const deleteSubmitting = ref(false)
+const isDeleting = computed(() => deleting.value || !!archive.value?.deleting_versions)
+let deletePollTimer: number | undefined
+let deletePolling = false
+
+const batchVisible = ref(false)
+const batchLoading = ref(false)
+const allVersions = ref<ArchiveVersion[]>([])
+const batchSelection = ref<ArchiveVersion[]>([])
+const allVersionsSelected = computed(
+  () => allVersions.value.length > 0 && batchSelection.value.length === allVersions.value.length,
+)
+
 onMounted(async () => {
   mediaQuery = window.matchMedia('(max-width: 900px)')
   isMobile.value = mediaQuery.matches
@@ -342,11 +444,16 @@ onMounted(async () => {
   await loadArchive()
   if (!loadError.value) {
     await loadVersions()
+    if (archive.value?.deleting_versions) {
+      deleting.value = true
+      startDeletePolling()
+    }
   }
 })
 
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', onMediaChange)
+  stopDeletePolling()
 })
 
 async function loadArchive() {
@@ -526,6 +633,196 @@ async function viewHistoryInVersion(item: ArchiveFileHistoryItem) {
   const idx = item.path.lastIndexOf('/')
   const dir = idx >= 0 ? item.path.slice(0, idx) : ''
   await selectVersion(item.version_no, dir)
+}
+
+async function openBatchDelete() {
+  batchVisible.value = true
+  batchLoading.value = true
+  batchSelection.value = []
+  allVersions.value = []
+  try {
+    const collected: ArchiveVersion[] = []
+    let pageNo = 1
+    for (;;) {
+      const { data } = await archiveApi.listVersions(archiveId.value, { page: pageNo, page_size: 100 })
+      collected.push(...data.items)
+      if (collected.length >= data.total || data.items.length === 0) {
+        break
+      }
+      pageNo += 1
+    }
+    allVersions.value = collected
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+function onBatchSelectionChange(rows: ArchiveVersion[]) {
+  batchSelection.value = rows
+}
+
+async function ensureAllDeleteConfirmed(selectedCount: number, totalCount: number): Promise<boolean> {
+  if (selectedCount > 0 && selectedCount >= totalCount) {
+    try {
+      await ElMessageBox.confirm(t('archiveVersions.deleteAllSecondConfirm'), t('common.tip'), {
+        type: 'warning',
+        confirmButtonText: t('archiveVersions.deleteVersions'),
+        cancelButtonText: t('common.cancel'),
+      })
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+async function confirmDeleteSingle(version: ArchiveVersion) {
+  if (isDeleting.value) {
+    return
+  }
+  const deletingAll = versionsTotal.value <= 1
+  const message = deletingAll
+    ? `${t('archiveVersions.deleteConfirmMessage', { version: version.version_no })} ${t('archiveVersions.deleteAllWarning')}`
+    : t('archiveVersions.deleteConfirmMessage', { version: version.version_no })
+  try {
+    await ElMessageBox.confirm(message, t('archiveVersions.deleteConfirmTitle'), {
+      type: 'warning',
+      confirmButtonText: t('archiveVersions.deleteVersions'),
+      cancelButtonText: t('common.cancel'),
+    })
+  } catch {
+    return
+  }
+  if (!(await ensureAllDeleteConfirmed(1, versionsTotal.value))) {
+    return
+  }
+  await submitDelete([version.version_no])
+}
+
+async function confirmBatchDelete() {
+  if (isDeleting.value || batchSelection.value.length === 0) {
+    return
+  }
+  const versionNos = batchSelection.value.map((v) => v.version_no).sort((a, b) => b - a)
+  const message = allVersionsSelected.value
+    ? `${t('archiveVersions.batchDeleteConfirmMessage', { count: versionNos.length })} ${t('archiveVersions.deleteAllWarning')}`
+    : t('archiveVersions.batchDeleteConfirmMessage', { count: versionNos.length })
+  try {
+    await ElMessageBox.confirm(message, t('archiveVersions.deleteConfirmTitle'), {
+      type: 'warning',
+      confirmButtonText: t('archiveVersions.deleteVersions'),
+      cancelButtonText: t('common.cancel'),
+    })
+  } catch {
+    return
+  }
+  if (!(await ensureAllDeleteConfirmed(versionNos.length, allVersions.value.length))) {
+    return
+  }
+  await submitDelete(versionNos)
+}
+
+async function submitDelete(versionNos: number[]) {
+  deleteSubmitting.value = true
+  try {
+    await archiveApi.deleteVersions(archiveId.value, versionNos)
+    batchVisible.value = false
+    ElMessage.info(t('archiveVersions.deleteStarted'))
+    startDeletePolling()
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    deleteSubmitting.value = false
+  }
+}
+
+function startDeletePolling() {
+  deleting.value = true
+  if (deletePollTimer) {
+    return
+  }
+  void pollDeleteStatus()
+  deletePollTimer = window.setInterval(() => {
+    void pollDeleteStatus()
+  }, 1000)
+}
+
+function stopDeletePolling() {
+  if (deletePollTimer) {
+    window.clearInterval(deletePollTimer)
+    deletePollTimer = undefined
+  }
+}
+
+async function pollDeleteStatus() {
+  if (deletePolling) {
+    return
+  }
+  deletePolling = true
+  try {
+    const { data } = await archiveApi.getArchive(archiveId.value)
+    archive.value = data
+    if (!data.deleting_versions) {
+      stopDeletePolling()
+      deleting.value = false
+      await refreshAfterDelete()
+      await showDeleteResult()
+    }
+  } catch {
+    /* 忽略轮询瞬时错误 */
+  } finally {
+    deletePolling = false
+  }
+}
+
+async function refreshAfterDelete() {
+  loadingVersions.value = true
+  try {
+    const { data } = await archiveApi.listVersions(archiveId.value, { page: 1, page_size: versionsPageSize })
+    versions.value = data.items
+    versionsTotal.value = data.total
+    versionsPage.value = 1
+    if (data.items.length === 0) {
+      selectedVersionNo.value = null
+      versionDetail.value = null
+      entries.value = []
+      currentPath.value = ''
+      historyVisible.value = false
+      return
+    }
+    const currentNo = selectedVersionNo.value
+    const stillExists = currentNo !== null && data.items.some((v) => v.version_no === currentNo)
+    if (stillExists && currentNo !== null) {
+      await Promise.all([loadVersionDetail(currentNo), loadFiles(currentNo, currentPath.value)])
+    } else {
+      await selectVersion(data.items[0].version_no)
+    }
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    loadingVersions.value = false
+  }
+}
+
+async function showDeleteResult() {
+  try {
+    const { data } = await archiveApi.listOperations(archiveId.value, { page: 1, page_size: 5 })
+    const op = data.items.find((item) => item.op_type === 'backup.delete')
+    if (op) {
+      if (op.status === 'success') {
+        ElMessage.success(t('archiveVersions.deleteSuccess'))
+      } else {
+        const suffix = op.error_message ? `：${op.error_message}` : ''
+        ElMessage.error(`${t('archiveVersions.deleteFailed')}${suffix}`)
+      }
+      return
+    }
+  } catch {
+    /* 查询失败时按成功提示 */
+  }
+  ElMessage.success(t('archiveVersions.deleteSuccess'))
 }
 
 function goBack() {
@@ -781,6 +1078,33 @@ function formatSize(bytes: number): string {
 
 .empty-hint {
   margin: 0 0 12px;
+  color: var(--archive-muted);
+  font-size: 13px;
+}
+
+.deleting-alert {
+  margin-bottom: 12px;
+}
+
+.card-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-hint {
+  margin: 0 0 10px;
+  color: var(--archive-muted);
+  font-size: 13px;
+}
+
+.batch-alert {
+  margin-bottom: 10px;
+}
+
+.batch-selected {
+  margin: 10px 0 0;
   color: var(--archive-muted);
   font-size: 13px;
 }

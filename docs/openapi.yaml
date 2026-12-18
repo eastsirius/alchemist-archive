@@ -608,6 +608,36 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /archives/{id}/versions/delete:
+    post:
+      tags: [档案库]
+      summary: 删除一个或多个备份版本（仅管理员，后台异步执行）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteVersionsRequest'
+      responses:
+        '202':
+          description: 删除任务已开始
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /backup-tasks:
     get:
       tags: [业务占位]
@@ -921,7 +951,7 @@ components:
 
     Archive:
       type: object
-      required: [id, name, description, data_dir, backup_dir, last_version, backing_up, created_at, updated_at]
+      required: [id, name, description, data_dir, backup_dir, last_version, backing_up, deleting_versions, created_at, updated_at]
       properties:
         id:
           type: integer
@@ -950,6 +980,9 @@ components:
           type: string
         backing_up:
           type: boolean
+        deleting_versions:
+          type: boolean
+          description: 是否有后台版本删除任务正在执行
         latest_dir_name:
           type: string
           description: 最新版本目录名（毫秒时间戳）
@@ -1026,6 +1059,19 @@ components:
         status:
           type: string
           enum: [running]
+
+    DeleteVersionsRequest:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          description: 待删除的版本号列表
 
     ArchiveOperation:
       type: object

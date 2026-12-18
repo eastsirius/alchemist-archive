@@ -137,3 +137,31 @@ func (s *Store) UpdateArchiveBackupResult(ctx context.Context, id int64, version
 			"updated_at":         at.UTC(),
 		}).Error
 }
+
+// ResetArchiveBackupState 重置档案库最近备份状态（用于删除全部版本）。
+func (s *Store) ResetArchiveBackupState(ctx context.Context, id int64) error {
+	now := time.Now().UTC()
+	return s.db.WithContext(ctx).Model(&model.Archive{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"last_version":       0,
+			"last_backup_at":     nil,
+			"last_backup_status": "",
+			"last_backup_error":  "",
+			"updated_at":         now,
+		}).Error
+}
+
+// SyncArchiveLatestVersion 同步档案库最新版本信息（用于删除最新版本后回退）。
+func (s *Store) SyncArchiveLatestVersion(ctx context.Context, id, version int64, at time.Time) error {
+	now := time.Now().UTC()
+	return s.db.WithContext(ctx).Model(&model.Archive{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"last_version":       version,
+			"last_backup_at":     at.UTC(),
+			"last_backup_status": model.BackupStatusSuccess,
+			"last_backup_error":  "",
+			"updated_at":         now,
+		}).Error
+}

@@ -11,22 +11,24 @@ import (
 	"gitee.com/eastsirius/alchemist-archive/internal/store"
 )
 
-// BackupManager 管理档案库的后台备份任务。
+// BackupManager 管理档案库的后台备份与版本删除任务。
 type BackupManager struct {
-	store   *store.Store
-	mu      sync.Mutex
-	running map[int64]context.CancelFunc
-	wg      sync.WaitGroup
+	store    *store.Store
+	mu       sync.Mutex
+	running  map[int64]context.CancelFunc
+	deleting map[int64]context.CancelFunc
+	wg       sync.WaitGroup
 }
 
 func newBackupManager(st *store.Store) *BackupManager {
 	return &BackupManager{
-		store:   st,
-		running: make(map[int64]context.CancelFunc),
+		store:    st,
+		running:  make(map[int64]context.CancelFunc),
+		deleting: make(map[int64]context.CancelFunc),
 	}
 }
 
-// Recover 启动时清理残留暂存目录并恢复异常中断的备份数据库。
+// Recover 启动时清理残留暂存目录、恢复未完成删除并升级备份数据库结构。
 func (m *BackupManager) Recover(ctx context.Context) {
 	archives, err := m.store.AllArchives(ctx)
 	if err != nil {
@@ -34,6 +36,7 @@ func (m *BackupManager) Recover(ctx context.Context) {
 	}
 	for _, archive := range archives {
 		_ = backup.RecoverDir(archive.BackupDir)
+		_ = backup.RecoverDeleteStaging(archive.BackupDir)
 		_ = backup.UpgradeRepo(archive.BackupDir)
 	}
 }
@@ -46,12 +49,24 @@ func (m *BackupManager) IsRunning(id int64) bool {
 	return ok
 }
 
+// IsDeleting 判断档案库是否有版本删除任务正在执行。
+func (m *BackupManager) IsDeleting(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.deleting[id]
+	return ok
+}
+
 // Start 启动一次后台备份。
 func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 	m.mu.Lock()
 	if _, ok := m.running[archive.ID]; ok {
 		m.mu.Unlock()
 		return apperr.BackupInProgress
+	}
+	if _, ok := m.deleting[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.running[archive.ID] = cancel
@@ -98,10 +113,74 @@ func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 	return nil
 }
 
-// Close 取消全部后台备份任务并等待退出。
+// StartDelete 启动一次后台版本删除任务。validate 在加锁并标记删除中之后同步执行。
+func (m *BackupManager) StartDelete(archive *model.Archive, versions []int64, actor *model.User, validate func() error) error {
+	m.mu.Lock()
+	if _, ok := m.running[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
+	}
+	if _, ok := m.deleting[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.deleting[archive.ID] = cancel
+	m.wg.Add(1)
+	m.mu.Unlock()
+
+	if err := validate(); err != nil {
+		m.mu.Lock()
+		delete(m.deleting, archive.ID)
+		m.mu.Unlock()
+		cancel()
+		m.wg.Done()
+		return err
+	}
+
+	archiveID := archive.ID
+	archiveLastVersion := archive.LastVersion
+	backupDir := archive.BackupDir
+	operatorID := actor.ID
+	operatorName := displayNameOf(actor)
+	versionList := append([]int64(nil), versions...)
+
+	go func() {
+		defer m.wg.Done()
+		defer func() {
+			m.mu.Lock()
+			delete(m.deleting, archiveID)
+			m.mu.Unlock()
+			cancel()
+		}()
+
+		result, err := backup.DeleteVersions(ctx, backup.DeleteInput{
+			BackupDir:    backupDir,
+			Versions:     versionList,
+			OperatorID:   operatorID,
+			OperatorName: operatorName,
+		})
+		if err != nil {
+			return
+		}
+		if result.AllDeleted {
+			_ = m.store.ResetArchiveBackupState(context.Background(), archiveID)
+			return
+		}
+		if result.LatestRemaining != nil && result.LatestRemaining.VersionNo != archiveLastVersion {
+			_ = m.store.SyncArchiveLatestVersion(context.Background(), archiveID, result.LatestRemaining.VersionNo, result.LatestRemaining.FinishedAt)
+		}
+	}()
+	return nil
+}
+
+// Close 取消全部后台任务并等待退出。
 func (m *BackupManager) Close() {
 	m.mu.Lock()
 	for _, cancel := range m.running {
+		cancel()
+	}
+	for _, cancel := range m.deleting {
 		cancel()
 	}
 	m.mu.Unlock()

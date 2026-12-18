@@ -132,6 +132,9 @@ export const archiveApi = {
   getFileHistory(id: number, params: { path: string; version?: number }) {
     return api.get<ArchiveFileHistory>(`/archives/${id}/files/history`, { params })
   },
+  deleteVersions(id: number, versions: number[]) {
+    return api.post(`/archives/${id}/versions/delete`, { versions })
+  },
   downloadUrl(id: number, versionNo: number, filePath: string) {
     const base = appBase()
     return `${base}api/v1/archives/${id}/versions/${versionNo}/download?path=${encodeURIComponent(filePath)}`

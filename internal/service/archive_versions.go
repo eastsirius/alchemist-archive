@@ -593,3 +593,53 @@ func openPhysicalFile(backupDir, dirName, relPath string) (*os.File, os.FileInfo
 	}
 	return f, info, nil
 }
+
+// StartArchiveVersionDelete 校验并启动后台版本删除任务。
+func (s *Service) StartArchiveVersionDelete(ctx context.Context, actor *model.User, archiveID int64, versions []int64) error {
+	if len(versions) == 0 {
+		return apperr.InvalidRequest
+	}
+	seen := make(map[int64]bool, len(versions))
+	unique := make([]int64, 0, len(versions))
+	for _, v := range versions {
+		if v <= 0 {
+			return apperr.InvalidRequest
+		}
+		if !seen[v] {
+			seen[v] = true
+			unique = append(unique, v)
+		}
+	}
+	archive, err := s.getArchiveModel(ctx, archiveID)
+	if err != nil {
+		return err
+	}
+
+	validate := func() error {
+		if !backup.RepoExists(archive.BackupDir) {
+			return apperr.ArchiveBackupUnavailable
+		}
+		repo, err := backup.OpenRepo(archive.BackupDir)
+		if err != nil {
+			return mapBackupError(err)
+		}
+		defer repo.Close()
+		if err := repo.EnsureUpgraded(); err != nil {
+			return err
+		}
+		latest, err := repo.LatestVersion()
+		if err != nil {
+			return err
+		}
+		if latest == nil {
+			return apperr.ArchiveBackupUnavailable
+		}
+		for _, v := range unique {
+			if _, err := repo.VersionByNo(v); err != nil {
+				return mapBackupError(err)
+			}
+		}
+		return nil
+	}
+	return s.backups.StartDelete(archive, unique, actor, validate)
+}

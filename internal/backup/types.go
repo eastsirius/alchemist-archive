@@ -19,6 +19,7 @@ const (
 	OpArchiveCreate = "archive.create"
 	OpArchiveUpdate = "archive.update"
 	OpBackupCreate  = "backup.create"
+	OpBackupDelete  = "backup.delete"
 
 	StatusSuccess = "success"
 	StatusFailed  = "failed"

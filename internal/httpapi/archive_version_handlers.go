@@ -125,3 +125,23 @@ func (h *Handler) downloadArchiveFile(c *gin.Context) {
 	c.Header("Content-Disposition", disposition)
 	http.ServeContent(c.Writer, c.Request, download.Name, download.ModTime, download.File)
 }
+
+func (h *Handler) deleteArchiveVersions(c *gin.Context) {
+	id, ok := parseIDParam(c)
+	if !ok {
+		h.abort(c, apperr.ArchiveNotFound)
+		return
+	}
+	var req struct {
+		Versions []int64 `json:"versions"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.abort(c, apperr.InvalidRequest)
+		return
+	}
+	if err := h.svc.StartArchiveVersionDelete(c.Request.Context(), currentUser(c), id, req.Versions); err != nil {
+		h.respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"status": "running"})
+}

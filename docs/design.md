@@ -402,3 +402,42 @@ internal/app           依赖装配
 - 路由 `/archives/:id/versions`，档案库列表“查看备份”入口（全部用户）
 - 版本切换器（标注当前版本/历史版本）、备份详情卡片、资源管理器（面包屑、目录表格/手机卡片、文件下载与版本历史）
 - 文件版本历史抽屉：展示变更事件、路径变化、权限变化、按版本下载与在版本中查看
+
+## 十六、备份版本删除（已实现）
+
+### 16.1 范围与语义
+
+- 支持删除版本链中任意版本（最早、中间、最新）及批量删除；批量删除内部按版本号降序逐个执行单版本删除；全部版本删除时走特殊流程
+- 中间版本删除时，被剩余更晚版本引用的物理文件迁移到最近后继剩余版本目录的隐藏 `.carried/` 目录，更新主数据库与受影响版本快照中的 `content_version/storage_path`，并同步后继版本物理文件统计；未引用文件随版本目录移除
+- 最新版本删除时主数据库 `files` 回退到新的最新版本快照并更新 `meta.current_version`；更早版本快照不受影响
+- 全部版本删除：清空主备份数据库 `versions/files/file_changes`，`meta.current_version=0`，保留表结构与 `operation_logs`；移除全部版本目录；成功后清空 `.db-backups` 删除数据库备份；档案库重置为未备份状态（`last_version=0` 等），下次备份从版本 1 开始
+- 剩余更晚版本快照同步移除被删版本记录与变更记录并更新文件引用；更早版本快照不做修改
+- 被删版本原有 `backup.create` 操作日志保留，另追加 `backup.delete` 日志
+
+### 16.2 删除前数据库备份
+
+- 位置：`<backup_dir>/.db-backups/<操作毫秒时间戳>/`
+  - `manifest.json`
+  - `archive.db`（主备份数据库一致性副本）
+  - `<版本目录>/.archive/archive.db`（涉及变更的版本快照副本：被删除版本及版本号 >= 最小被删版本号的剩余版本）
+- 平时保留不自动清理；删除全部版本成功时清空整个 `.db-backups` 目录
+
+### 16.3 执行、回滚与恢复
+
+- 删除为后台异步任务，管理员提交后返回 `202`，档案库视图 `deleting_versions=true`；删除期间与备份、编辑、删除档案库及其他删除互斥
+- 执行暂存区 `<backup_dir>/.delete-staging/<操作时间戳>/`：版本目录先移动到 `trash/`，物理文件迁移与目录移动写入 `journal.json`
+- 任一步失败或任务取消：关闭连接 → 恢复暂存版本目录 → 按日志移回物理文件 → 从 `.db-backups/<opID>/` 恢复主数据库与受影响快照 → 写入失败操作日志 → 清理暂存
+- 应用启动时 `RecoverDeleteStaging` 扫描未完成（`status=running`）的暂存日志并自动回滚
+
+### 16.4 接口
+
+- `POST /api/v1/archives/:id/versions/delete`（仅管理员），请求体 `{"versions":[2,3]}`，返回 `202 {"status":"running"}`
+- `Archive` 视图新增 `deleting_versions` 字段
+- 操作历史新增 `backup.delete` 类型（`detail` 包含 `deleted_versions`、`remaining_versions`、`all_deleted`、`db_backup_path`）
+- 失败结果通过操作日志记录，不在 HTTP 同步返回
+
+### 16.5 前端
+
+- 备份查看页管理员可见“删除此版本”与“删除版本”（批量选择弹窗）；全部删除时展示特殊警告并二次确认
+- 提交后轮询档案库状态直到 `deleting_versions=false`，刷新版本列表与当前浏览状态，并读取最新 `backup.delete` 操作日志提示成功或失败
+- 档案库管理页与备份查看页在删除期间禁用备份、编辑、删除等相关操作
