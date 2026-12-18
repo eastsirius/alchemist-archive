@@ -24,6 +24,12 @@ const (
 	StatusFailed  = "failed"
 )
 
+// 备份触发类型。
+const (
+	TriggerManual    = "manual"
+	TriggerScheduled = "scheduled"
+)
+
 // Stats 是某个版本的差异统计。
 type Stats struct {
 	TotalFiles             int64 `json:"total_files"`
@@ -38,11 +44,16 @@ type Stats struct {
 
 // Version 是备份数据库中的一个成功版本。
 type Version struct {
-	VersionNo  int64     `json:"version_no"`
-	DirName    string    `json:"dir_name"`
-	BackupAtMs int64     `json:"backup_at_ms"`
-	StartedAt  time.Time `json:"started_at"`
-	FinishedAt time.Time `json:"finished_at"`
+	VersionNo         int64     `json:"version_no"`
+	DirName           string    `json:"dir_name"`
+	BackupAtMs        int64     `json:"backup_at_ms"`
+	StartedAt         time.Time `json:"started_at"`
+	FinishedAt        time.Time `json:"finished_at"`
+	TriggerType       string    `json:"trigger_type"`
+	OperatorID        int64     `json:"operator_id"`
+	OperatorName      string    `json:"operator_name"`
+	PhysicalFileCount int64     `json:"physical_file_count"`
+	PhysicalFileSize  int64     `json:"physical_file_size"`
 	Stats
 }
 
@@ -56,8 +67,21 @@ type FileRecord struct {
 	MtimeNS        int64
 	Mode           uint32
 	ContentVersion int64
+	StoragePath    string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+// DirEntry 是版本虚拟目录中的一个条目。
+type DirEntry struct {
+	Name           string
+	Path           string
+	Type           string // dir / file
+	Size           int64
+	MtimeNS        int64
+	Mode           uint32
+	FileHash       string
+	ContentVersion int64
 }
 
 // FileChange 是 file_changes 表中的一条版本变更记录。

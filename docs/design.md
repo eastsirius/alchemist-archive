@@ -353,3 +353,52 @@ internal/app           依赖装配
 新增错误码：`ARCHIVE_NOT_FOUND`、`ARCHIVE_NAME_EXISTS`、`ARCHIVE_PATH_INVALID`、`ARCHIVE_PATH_CONFLICT`、`ARCHIVE_PATH_IMMUTABLE`、`ARCHIVE_BUSY`、`BACKUP_IN_PROGRESS`、`BACKUP_FAILED`。
 
 路径规则：`data_dir` 必须为已存在的可读绝对路径目录；`backup_dir` 为绝对路径（不存在时自动创建）；两者不得相同或互相嵌套，备份目录不得与其他档案库目录冲突。
+
+## 十五、备份查看（已实现）
+
+### 15.1 范围
+
+- 版本列表与备份详情：类型（手动 `manual` / 计划 `scheduled`）、创建人、创建时间、完成时间、总文件数、总文件体积、物理文件数、物理文件体积及差异统计
+- 资源管理器式目录预览：支持当前版本与历史版本切换
+- 单文件版本变更历史：沿重命名链路追踪
+- 单文件按版本下载
+- 普通用户只读可访问全部查看与下载接口
+
+### 15.2 数据口径与字段扩展
+
+- `versions` 新增：`trigger_type`、`operator_id`、`operator_name`、`physical_file_count`、`physical_file_size`
+  - 总文件数/体积：该版本完成时源目录文件情况（`total_files` / `total_size`）
+  - 物理文件数/体积：该版本实际复制存储的差异文件（新增 + 内容修改，不含重命名/仅权限变更）
+  - 创建时间取 `started_at`（与版本目录毫秒时间戳一致），另返回 `finished_at`
+- `files` 新增 `storage_path`：文件内容在其 `content_version` 版本目录中的实际存储相对路径；重命名时沿用旧路径，新增/修改时为当前相对路径
+- 备份数据库 `schema_version = 2`；应用启动与备份执行前幂等升级旧库：
+  - 补齐新增字段
+  - 从成功备份操作日志回填创建人，类型默认 `manual`
+  - 扫描版本目录（排除 `.archive`）回填物理文件统计
+  - `storage_path` 回填为 `rel_path`；历史重命名文件下载时通过内容版本快照按 `content_version + file_hash` 回退定位物理文件
+- 旧版本快照数据库缺少 `storage_path` 列时读取回退为 `rel_path`
+
+### 15.3 版本访问
+
+- 每个版本以 `<backup_dir>/<dir_name>/.archive/archive.db` 快照作为文件完整列表来源，只读打开
+- 目录结构由快照 `files.rel_path` 推导为虚拟目录（不保留空目录）
+- 文件历史基于 `file_changes` 追踪重命名链路：向历史回溯至 `added`，向后追踪修改/权限变更/删除（删除后终止，不跨删除后同路径重新新增）
+- 下载定位：快照文件记录 → `content_version` 对应版本目录 → `storage_path` 物理文件；校验路径越界并拒绝符号链接；`http.ServeContent` 输出支持 Range，`Content-Disposition: attachment` 编码中文文件名
+
+### 15.4 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/archives/:id/versions` | 版本分页列表（倒序） |
+| GET | `/api/v1/archives/:id/versions/:version` | 版本详情 |
+| GET | `/api/v1/archives/:id/versions/:version/files?path=` | 版本目录列表 |
+| GET | `/api/v1/archives/:id/files/history?path=&version=` | 文件版本历史 |
+| GET | `/api/v1/archives/:id/versions/:version/download?path=` | 文件下载 |
+
+错误码：`ARCHIVE_VERSION_NOT_FOUND`(404)、`ARCHIVE_FILE_NOT_FOUND`(404)、`ARCHIVE_BACKUP_UNAVAILABLE`(409)，非法路径复用 `ARCHIVE_PATH_INVALID`(400)。
+
+### 15.5 前端
+
+- 路由 `/archives/:id/versions`，档案库列表“查看备份”入口（全部用户）
+- 版本切换器（标注当前版本/历史版本）、备份详情卡片、资源管理器（面包屑、目录表格/手机卡片、文件下载与版本历史）
+- 文件版本历史抽屉：展示变更事件、路径变化、权限变化、按版本下载与在版本中查看

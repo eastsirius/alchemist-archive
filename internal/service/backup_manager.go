@@ -34,6 +34,7 @@ func (m *BackupManager) Recover(ctx context.Context) {
 	}
 	for _, archive := range archives {
 		_ = backup.RecoverDir(archive.BackupDir)
+		_ = backup.UpgradeRepo(archive.BackupDir)
 	}
 }
 
@@ -81,6 +82,7 @@ func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 			BackupDir:    backupDir,
 			OperatorID:   operatorID,
 			OperatorName: operatorName,
+			TriggerType:  backup.TriggerManual,
 		})
 		now := time.Now().UTC()
 		if err != nil {

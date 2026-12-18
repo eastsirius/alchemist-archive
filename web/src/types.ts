@@ -85,3 +85,65 @@ export interface ArchiveOperation {
   error_message: string
   created_at: string
 }
+
+export type BackupTriggerType = 'manual' | 'scheduled'
+
+export interface ArchiveVersion {
+  version_no: number
+  dir_name: string
+  trigger_type: BackupTriggerType
+  operator_id: number
+  operator_name: string
+  created_at: string
+  finished_at: string
+  total_files: number
+  total_size: number
+  physical_file_count: number
+  physical_file_size: number
+  added_count: number
+  modified_count: number
+  deleted_count: number
+  renamed_count: number
+  permission_changed_count: number
+  unchanged_count: number
+}
+
+export interface ArchiveFileEntry {
+  name: string
+  path: string
+  type: 'dir' | 'file'
+  size?: number
+  mtime?: string
+  mode?: number
+  file_hash?: string
+  content_version?: number
+}
+
+export interface ArchiveDirListing {
+  version_no: number
+  path: string
+  parent_path: string
+  items: ArchiveFileEntry[]
+}
+
+export type FileChangeType = 'added' | 'modified' | 'deleted' | 'renamed' | 'permission_changed'
+
+export interface ArchiveFileHistoryItem {
+  version_no: number
+  dir_name: string
+  version_time: string
+  change_type: FileChangeType
+  path: string
+  old_path: string
+  size: number
+  file_hash: string
+  mode: number
+  old_mode: number
+  content_version: number
+  downloadable: boolean
+}
+
+export interface ArchiveFileHistory {
+  path: string
+  items: ArchiveFileHistoryItem[]
+}

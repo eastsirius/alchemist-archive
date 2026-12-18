@@ -23,6 +23,11 @@ const routes: RouteRecordRaw[] = [
       { path: '', redirect: { name: 'dashboard' } },
       { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue') },
       { path: 'archives', name: 'archives', component: () => import('@/views/ArchivesView.vue') },
+      {
+        path: 'archives/:id/versions',
+        name: 'archive-versions',
+        component: () => import('@/views/ArchiveVersionsView.vue'),
+      },
       { path: 'tasks', name: 'tasks', component: () => import('@/views/TasksView.vue') },
       { path: 'runs', name: 'runs', component: () => import('@/views/RunsView.vue') },
       {

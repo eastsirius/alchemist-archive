@@ -42,6 +42,11 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		authed.GET("/archives", h.listArchives)
 		authed.GET("/archives/:id", h.getArchive)
 		authed.GET("/archives/:id/operations", h.listArchiveOperations)
+		authed.GET("/archives/:id/versions", h.listArchiveVersions)
+		authed.GET("/archives/:id/versions/:version", h.getArchiveVersion)
+		authed.GET("/archives/:id/versions/:version/files", h.listArchiveVersionFiles)
+		authed.GET("/archives/:id/versions/:version/download", h.downloadArchiveFile)
+		authed.GET("/archives/:id/files/history", h.getArchiveFileHistory)
 		authed.GET("/backup-tasks", h.listBackupTasks)
 		authed.GET("/backup-runs", h.listBackupRuns)
 

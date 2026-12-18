@@ -464,6 +464,150 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /archives/{id}/versions:
+    get:
+      tags: [档案库]
+      summary: 备份版本分页列表（倒序）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 版本分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveVersionList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /archives/{id}/versions/{version}:
+    get:
+      tags: [档案库]
+      summary: 单个版本备份详情
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/VersionNo'
+      responses:
+        '200':
+          description: 版本详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveVersion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /archives/{id}/versions/{version}/files:
+    get:
+      tags: [档案库]
+      summary: 指定版本目录浏览（资源管理器）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/VersionNo'
+        - in: query
+          name: path
+          schema:
+            type: string
+          description: 相对目录路径，缺省或 "/" 表示根目录
+      responses:
+        '200':
+          description: 目录条目列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveDirListing'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /archives/{id}/files/history:
+    get:
+      tags: [档案库]
+      summary: 单个文件的版本变更历史（沿重命名链路）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: path
+          required: true
+          schema:
+            type: string
+          description: 文件相对路径
+        - in: query
+          name: version
+          schema:
+            type: integer
+            format: int64
+          description: 起始版本号，缺省为最新版本
+      responses:
+        '200':
+          description: 文件版本历史
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveFileHistory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /archives/{id}/versions/{version}/download:
+    get:
+      tags: [档案库]
+      summary: 下载指定版本中的文件（二进制流，支持 Range）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/VersionNo'
+        - in: query
+          name: path
+          required: true
+          schema:
+            type: string
+          description: 文件相对路径
+      responses:
+        '200':
+          description: 文件内容
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /backup-tasks:
     get:
       tags: [业务占位]
@@ -558,7 +702,16 @@ components:
       schema:
         type: integer
         format: int64
-      description: 资源 ID（框架期无实际数据）
+      description: 资源 ID
+    VersionNo:
+      in: path
+      name: version
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: 备份版本号
 
   responses:
     BadRequest:
@@ -920,6 +1073,169 @@ components:
           type: integer
         page_size:
           type: integer
+
+    ArchiveVersion:
+      type: object
+      required: [version_no, dir_name, trigger_type, operator_id, operator_name, created_at, finished_at, total_files, total_size, physical_file_count, physical_file_size, added_count, modified_count, deleted_count, renamed_count, permission_changed_count, unchanged_count]
+      properties:
+        version_no:
+          type: integer
+          format: int64
+        dir_name:
+          type: string
+          description: 版本目录名（毫秒时间戳）
+        trigger_type:
+          type: string
+          enum: [manual, scheduled]
+        operator_id:
+          type: integer
+          format: int64
+        operator_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        total_files:
+          type: integer
+          format: int64
+          description: 该版本源文件总数量
+        total_size:
+          type: integer
+          format: int64
+          description: 该版本源文件总体积
+        physical_file_count:
+          type: integer
+          format: int64
+          description: 该版本实际存储的差异文件数量
+        physical_file_size:
+          type: integer
+          format: int64
+          description: 该版本实际存储的差异文件体积
+        added_count:
+          type: integer
+          format: int64
+        modified_count:
+          type: integer
+          format: int64
+        deleted_count:
+          type: integer
+          format: int64
+        renamed_count:
+          type: integer
+          format: int64
+        permission_changed_count:
+          type: integer
+          format: int64
+        unchanged_count:
+          type: integer
+          format: int64
+
+    ArchiveVersionList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveVersion'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    ArchiveFileEntry:
+      type: object
+      required: [name, path, type]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+          description: 相对档案库根目录的路径
+        type:
+          type: string
+          enum: [dir, file]
+        size:
+          type: integer
+          format: int64
+        mtime:
+          type: string
+          format: date-time
+        mode:
+          type: integer
+          description: 权限位
+        file_hash:
+          type: string
+        content_version:
+          type: integer
+          format: int64
+
+    ArchiveDirListing:
+      type: object
+      required: [version_no, path, parent_path, items]
+      properties:
+        version_no:
+          type: integer
+          format: int64
+        path:
+          type: string
+        parent_path:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveFileEntry'
+
+    ArchiveFileHistoryItem:
+      type: object
+      required: [version_no, dir_name, version_time, change_type, path, old_path, size, file_hash, mode, old_mode, content_version, downloadable]
+      properties:
+        version_no:
+          type: integer
+          format: int64
+        dir_name:
+          type: string
+        version_time:
+          type: string
+          format: date-time
+        change_type:
+          type: string
+          enum: [added, modified, deleted, renamed, permission_changed]
+        path:
+          type: string
+        old_path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        file_hash:
+          type: string
+        mode:
+          type: integer
+        old_mode:
+          type: integer
+        content_version:
+          type: integer
+          format: int64
+        downloadable:
+          type: boolean
+
+    ArchiveFileHistory:
+      type: object
+      required: [path, items]
+      properties:
+        path:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveFileHistoryItem'
 
     SetupRequest:
       type: object

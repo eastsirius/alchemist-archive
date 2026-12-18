@@ -1,7 +1,10 @@
-import api from './client'
+import api, { appBase } from './client'
 import type {
   Archive,
+  ArchiveDirListing,
+  ArchiveFileHistory,
   ArchiveOperation,
+  ArchiveVersion,
   Me,
   Paginated,
   PublicInfo,
@@ -114,6 +117,24 @@ export const archiveApi = {
   },
   listOperations(id: number, params: { page?: number; page_size?: number } = {}) {
     return api.get<Paginated<ArchiveOperation>>(`/archives/${id}/operations`, { params })
+  },
+  listVersions(id: number, params: { page?: number; page_size?: number } = {}) {
+    return api.get<Paginated<ArchiveVersion>>(`/archives/${id}/versions`, { params })
+  },
+  getVersion(id: number, versionNo: number) {
+    return api.get<ArchiveVersion>(`/archives/${id}/versions/${versionNo}`)
+  },
+  listVersionFiles(id: number, versionNo: number, filePath = '') {
+    return api.get<ArchiveDirListing>(`/archives/${id}/versions/${versionNo}/files`, {
+      params: filePath ? { path: filePath } : {},
+    })
+  },
+  getFileHistory(id: number, params: { path: string; version?: number }) {
+    return api.get<ArchiveFileHistory>(`/archives/${id}/files/history`, { params })
+  },
+  downloadUrl(id: number, versionNo: number, filePath: string) {
+    const base = appBase()
+    return `${base}api/v1/archives/${id}/versions/${versionNo}/download?path=${encodeURIComponent(filePath)}`
   },
   listTasks() {
     return api.get<Paginated<unknown>>('/backup-tasks')

@@ -65,4 +65,8 @@ var (
 	ArchiveBusy          = New(http.StatusConflict, "ARCHIVE_BUSY", "errors.archive_busy")
 	BackupInProgress     = New(http.StatusConflict, "BACKUP_IN_PROGRESS", "errors.backup_in_progress")
 	BackupFailed         = New(http.StatusInternalServerError, "BACKUP_FAILED", "errors.backup_failed")
+
+	ArchiveVersionNotFound   = New(http.StatusNotFound, "ARCHIVE_VERSION_NOT_FOUND", "errors.archive_version_not_found")
+	ArchiveFileNotFound      = New(http.StatusNotFound, "ARCHIVE_FILE_NOT_FOUND", "errors.archive_file_not_found")
+	ArchiveBackupUnavailable = New(http.StatusConflict, "ARCHIVE_BACKUP_UNAVAILABLE", "errors.archive_backup_unavailable")
 )

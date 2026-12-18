@@ -350,3 +350,190 @@ func TestRecoverDir(t *testing.T) {
 		t.Fatalf("恢复后备份数据库应可用: %+v err=%v", latest, err)
 	}
 }
+
+func TestRunVersionDetailsAndStoragePath(t *testing.T) {
+	env := newTestEnv(t)
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	writeTestFile(t, filepath.Join(env.dataDir, "a.txt"), "one", base)
+
+	res1 := env.runBackup(t)
+	repo := openRepo(t, env.backupDir)
+	v1, err := repo.VersionByNo(1)
+	if err != nil {
+		t.Fatalf("读取版本 1 失败: %v", err)
+	}
+	if v1.TriggerType != TriggerManual || v1.OperatorID != 1 || v1.OperatorName != "admin" {
+		t.Fatalf("版本触发信息错误: %+v", v1)
+	}
+	if v1.PhysicalFileCount != 1 || v1.PhysicalFileSize != 3 {
+		t.Fatalf("版本 1 物理统计错误: %+v", v1)
+	}
+	files, _ := repo.LoadFiles()
+	if len(files) != 1 || files[0].StoragePath != "a.txt" || files[0].ContentVersion != 1 {
+		t.Fatalf("版本 1 文件存储路径错误: %+v", files)
+	}
+
+	// 重命名：不产生物理文件，storage_path 保持旧路径
+	if err := os.Rename(filepath.Join(env.dataDir, "a.txt"), filepath.Join(env.dataDir, "b.txt")); err != nil {
+		t.Fatalf("重命名失败: %v", err)
+	}
+	res2 := env.runBackup(t)
+	v2, _ := repo.VersionByNo(2)
+	if v2.PhysicalFileCount != 0 || v2.PhysicalFileSize != 0 {
+		t.Fatalf("重命名版本不应产生物理文件: %+v", v2)
+	}
+	files, _ = repo.LoadFiles()
+	if len(files) != 1 || files[0].RelPath != "b.txt" || files[0].StoragePath != "a.txt" || files[0].ContentVersion != 1 {
+		t.Fatalf("重命名后应沿用旧存储路径与内容版本: %+v", files)
+	}
+	snap2, err := OpenSnapshot(env.backupDir, 2)
+	if err != nil {
+		t.Fatalf("打开快照 2 失败: %v", err)
+	}
+	sf, err := snap2.GetFile("b.txt")
+	_ = snap2.Close()
+	if err != nil || sf.StoragePath != "a.txt" || sf.ContentVersion != 1 {
+		t.Fatalf("快照应记录重命名后的存储路径: %+v err=%v", sf, err)
+	}
+
+	// 修改内容：新版本产生 1 个物理文件，storage_path 更新为新路径
+	writeTestFile(t, filepath.Join(env.dataDir, "b.txt"), "two", base.Add(3*time.Second))
+	res3 := env.runBackup(t)
+	v3, _ := repo.VersionByNo(3)
+	if v3.PhysicalFileCount != 1 || v3.PhysicalFileSize != 3 {
+		t.Fatalf("修改版本物理统计错误: %+v", v3)
+	}
+	files, _ = repo.LoadFiles()
+	if len(files) != 1 || files[0].StoragePath != "b.txt" || files[0].ContentVersion != 3 {
+		t.Fatalf("修改后存储路径/内容版本错误: %+v", files)
+	}
+	if res1.DirName == res2.DirName || res2.DirName == res3.DirName {
+		t.Fatal("版本目录名应各不相同")
+	}
+}
+
+func TestUpgradeRepoLegacyBackfill(t *testing.T) {
+	root := t.TempDir()
+	backupDir := filepath.Join(root, "backup")
+	versionDir := filepath.Join(backupDir, "1700000000000")
+	if err := os.MkdirAll(filepath.Join(versionDir, "sub"), 0o755); err != nil {
+		t.Fatalf("创建版本目录失败: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(versionDir, ".archive"), 0o755); err != nil {
+		t.Fatalf("创建快照目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(versionDir, "sub", "stored.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatalf("写入物理文件失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(versionDir, ".archive", "archive.db"), []byte("snapshot"), 0o644); err != nil {
+		t.Fatalf("写入快照占位失败: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", BackupDBPath(backupDir))
+	if err != nil {
+		t.Fatalf("打开旧数据库失败: %v", err)
+	}
+	legacySQL := `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE versions (
+    version_no INTEGER PRIMARY KEY,
+    dir_name TEXT NOT NULL UNIQUE,
+    backup_at_ms INTEGER NOT NULL,
+    started_at_ns INTEGER NOT NULL,
+    finished_at_ns INTEGER NOT NULL,
+    total_files INTEGER NOT NULL DEFAULT 0,
+    total_size INTEGER NOT NULL DEFAULT 0,
+    added_count INTEGER NOT NULL DEFAULT 0,
+    modified_count INTEGER NOT NULL DEFAULT 0,
+    deleted_count INTEGER NOT NULL DEFAULT 0,
+    renamed_count INTEGER NOT NULL DEFAULT 0,
+    permission_changed_count INTEGER NOT NULL DEFAULT 0,
+    unchanged_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rel_path TEXT NOT NULL UNIQUE,
+    size INTEGER NOT NULL,
+    file_hash TEXT NOT NULL,
+    birth_time_ns INTEGER NOT NULL DEFAULT 0,
+    mtime_ns INTEGER NOT NULL,
+    mode INTEGER NOT NULL DEFAULT 0,
+    content_version INTEGER NOT NULL DEFAULT 0,
+    created_at_ns INTEGER NOT NULL,
+    updated_at_ns INTEGER NOT NULL
+);
+CREATE TABLE file_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_no INTEGER NOT NULL,
+    change_type TEXT NOT NULL,
+    path TEXT NOT NULL,
+    old_path TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    file_hash TEXT NOT NULL DEFAULT '',
+    content_version INTEGER NOT NULL DEFAULT 0,
+    mode INTEGER NOT NULL DEFAULT 0,
+    old_mode INTEGER NOT NULL DEFAULT 0,
+    created_at_ns INTEGER NOT NULL
+);
+CREATE TABLE operation_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    op_type TEXT NOT NULL,
+    version_no INTEGER,
+    status TEXT NOT NULL,
+    operator_id INTEGER NOT NULL DEFAULT 0,
+    operator_name TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT NOT NULL DEFAULT '',
+    created_at_ns INTEGER NOT NULL
+);
+INSERT INTO meta (key, value) VALUES ('schema_version', '1'), ('created_at', '2026-01-01T00:00:00Z');
+INSERT INTO versions (version_no, dir_name, backup_at_ms, started_at_ns, finished_at_ns, total_files, total_size)
+VALUES (1, '1700000000000', 1700000000000, 1, 2, 1, 5);
+INSERT INTO files (rel_path, size, file_hash, mtime_ns, mode, content_version, created_at_ns, updated_at_ns)
+VALUES ('sub/new.txt', 5, 'hash', 1, 420, 1, 1, 1);
+INSERT INTO operation_logs (op_type, version_no, status, operator_id, operator_name, created_at_ns)
+VALUES ('backup.create', 1, 'success', 7, 'alice', 2);
+`
+	if _, err := db.Exec(legacySQL); err != nil {
+		t.Fatalf("构造旧数据库失败: %v", err)
+	}
+	_ = db.Close()
+
+	if err := UpgradeRepo(backupDir); err != nil {
+		t.Fatalf("升级失败: %v", err)
+	}
+	// 幂等
+	if err := UpgradeRepo(backupDir); err != nil {
+		t.Fatalf("重复升级失败: %v", err)
+	}
+
+	repo := openRepo(t, backupDir)
+	v, err := repo.VersionByNo(1)
+	if err != nil {
+		t.Fatalf("读取升级后版本失败: %v", err)
+	}
+	if v.TriggerType != TriggerManual || v.OperatorID != 7 || v.OperatorName != "alice" {
+		t.Fatalf("创建人/类型回填错误: %+v", v)
+	}
+	if v.PhysicalFileCount != 1 || v.PhysicalFileSize != 5 {
+		t.Fatalf("物理统计回填错误（应排除 .archive）: %+v", v)
+	}
+	files, err := repo.LoadFiles()
+	if err != nil || len(files) != 1 || files[0].StoragePath != "sub/new.txt" {
+		t.Fatalf("storage_path 回填错误: %+v err=%v", files, err)
+	}
+	_ = repo.Close()
+
+	raw, err := sql.Open("sqlite", BackupDBPath(backupDir))
+	if err != nil {
+		t.Fatalf("打开升级后数据库失败: %v", err)
+	}
+	defer raw.Close()
+	var schemaVersion string
+	if err := raw.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&schemaVersion); err != nil {
+		t.Fatalf("读取 schema_version 失败: %v", err)
+	}
+	if schemaVersion != SchemaVersion {
+		t.Fatalf("schema_version = %q, want %q", schemaVersion, SchemaVersion)
+	}
+}

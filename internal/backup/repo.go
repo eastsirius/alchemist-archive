@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,24 @@ const (
 	SnapshotDirName = ".archive"
 	// RollbackDBName 是备份过程中保护数据库的回滚副本文件名。
 	RollbackDBName = ".rollback.db"
+	// SchemaVersion 是当前备份数据库结构版本。
+	SchemaVersion = "2"
 )
 
 var (
 	// ErrRepoNotFound 表示备份数据库文件不存在。
 	ErrRepoNotFound = errors.New("backup database not found")
+	// ErrVersionNotFound 表示版本不存在。
+	ErrVersionNotFound = errors.New("version not found")
+	// ErrSnapshotMissing 表示版本快照数据库缺失。
+	ErrSnapshotMissing = errors.New("version snapshot missing")
 )
+
+const versionColumns = `
+	version_no, dir_name, backup_at_ms, started_at_ns, finished_at_ns,
+	trigger_type, operator_id, operator_name, physical_file_count, physical_file_size,
+	total_files, total_size, added_count, modified_count, deleted_count,
+	renamed_count, permission_changed_count, unchanged_count`
 
 // Repo 封装单个档案库的备份数据库访问。
 type Repo struct {
@@ -78,7 +91,200 @@ func ensureSchema(db *sql.DB) error {
 	return nil
 }
 
-// InitRepo 初始化备份数据库目录与表结构，已存在则不覆盖数据。
+func columnExists(db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func ensureColumn(db *sql.DB, table, column, ddl string) error {
+	exists, err := columnExists(db, table, column)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	if _, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s", table, ddl)); err != nil {
+		return fmt.Errorf("补充字段 %s.%s 失败: %w", table, column, err)
+	}
+	return nil
+}
+
+func readSchemaVersion(db *sql.DB) (string, error) {
+	var version string
+	err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return version, nil
+}
+
+// upgradeRepoDB 幂等升级备份数据库结构并回填历史数据。
+func upgradeRepoDB(db *sql.DB, backupDir string) error {
+	// 1. 补齐可能缺失的字段（新建库已包含）。
+	for _, col := range []struct {
+		table, column, ddl string
+	}{
+		{"versions", "trigger_type", "trigger_type TEXT NOT NULL DEFAULT 'manual'"},
+		{"versions", "operator_id", "operator_id INTEGER NOT NULL DEFAULT 0"},
+		{"versions", "operator_name", "operator_name TEXT NOT NULL DEFAULT ''"},
+		{"versions", "physical_file_count", "physical_file_count INTEGER NOT NULL DEFAULT 0"},
+		{"versions", "physical_file_size", "physical_file_size INTEGER NOT NULL DEFAULT 0"},
+		{"files", "storage_path", "storage_path TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, col.table, col.column, col.ddl); err != nil {
+			return err
+		}
+	}
+
+	version, err := readSchemaVersion(db)
+	if err != nil {
+		return err
+	}
+	if version >= SchemaVersion {
+		return nil
+	}
+
+	// 2. 旧库回填。
+	if _, err := db.Exec(`UPDATE files SET storage_path = rel_path WHERE storage_path IS NULL OR storage_path = ''`); err != nil {
+		return fmt.Errorf("回填文件存储路径失败: %w", err)
+	}
+
+	type legacyVersion struct {
+		versionNo  int64
+		dirName    string
+		operatorID int64
+		operator   string
+		physCount  int64
+		physSize   int64
+	}
+	rows, err := db.Query(`
+		SELECT version_no, dir_name, operator_id, operator_name, physical_file_count, physical_file_size
+		FROM versions ORDER BY version_no ASC`)
+	if err != nil {
+		return err
+	}
+	var versions []legacyVersion
+	for rows.Next() {
+		var lv legacyVersion
+		if err := rows.Scan(&lv.versionNo, &lv.dirName, &lv.operatorID, &lv.operator, &lv.physCount, &lv.physSize); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		versions = append(versions, lv)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	for _, lv := range versions {
+		operatorID := lv.operatorID
+		operatorName := lv.operator
+		if operatorID == 0 && operatorName == "" {
+			_ = db.QueryRow(`
+				SELECT operator_id, operator_name FROM operation_logs
+				WHERE op_type = ? AND status = ? AND version_no = ?
+				ORDER BY id DESC LIMIT 1`,
+				OpBackupCreate, StatusSuccess, lv.versionNo,
+			).Scan(&operatorID, &operatorName)
+		}
+		physCount := lv.physCount
+		physSize := lv.physSize
+		if physCount == 0 && physSize == 0 {
+			physCount, physSize = countPhysicalFiles(filepath.Join(backupDir, lv.dirName))
+		}
+		if _, err := db.Exec(`
+			UPDATE versions SET
+				trigger_type = CASE WHEN trigger_type = '' THEN 'manual' ELSE trigger_type END,
+				operator_id = ?, operator_name = ?,
+				physical_file_count = ?, physical_file_size = ?
+			WHERE version_no = ?`,
+			operatorID, operatorName, physCount, physSize, lv.versionNo,
+		); err != nil {
+			return fmt.Errorf("回填版本信息失败: %w", err)
+		}
+	}
+
+	if _, err := db.Exec(`
+		INSERT INTO meta (key, value) VALUES ('schema_version', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SchemaVersion); err != nil {
+		return fmt.Errorf("更新备份数据库结构版本失败: %w", err)
+	}
+	return nil
+}
+
+func countPhysicalFiles(versionDir string) (int64, int64) {
+	var count, size int64
+	_ = filepath.WalkDir(versionDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if path == versionDir {
+			return nil
+		}
+		rel, relErr := filepath.Rel(versionDir, path)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(rel, SnapshotDirName+"/") || rel == SnapshotDirName {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+		count++
+		size += info.Size()
+		return nil
+	})
+	return count, size
+}
+
+// UpgradeRepo 升级已存在的备份数据库结构并回填旧数据；数据库不存在时直接返回。
+func UpgradeRepo(backupDir string) error {
+	if !RepoExists(backupDir) {
+		return nil
+	}
+	db, err := openSQLite(BackupDBPath(backupDir))
+	if err != nil {
+		return fmt.Errorf("打开备份数据库失败: %w", err)
+	}
+	defer db.Close()
+	if err := ensureSchema(db); err != nil {
+		return err
+	}
+	return upgradeRepoDB(db, backupDir)
+}
+
+// InitRepo 初始化备份数据库目录与表结构，已存在则补齐结构并升级。
 func InitRepo(backupDir string) error {
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return fmt.Errorf("创建备份目录失败: %w", err)
@@ -93,7 +299,7 @@ func InitRepo(backupDir string) error {
 	}
 	now := time.Now().UTC()
 	for key, value := range map[string]string{
-		"schema_version": "1",
+		"schema_version": SchemaVersion,
 		"created_at":     now.Format(time.RFC3339Nano),
 	} {
 		if _, err := db.Exec(
@@ -103,7 +309,7 @@ func InitRepo(backupDir string) error {
 			return fmt.Errorf("写入备份数据库元信息失败: %w", err)
 		}
 	}
-	return nil
+	return upgradeRepoDB(db, backupDir)
 }
 
 // OpenRepo 打开已存在的备份数据库。
@@ -122,6 +328,11 @@ func OpenRepo(backupDir string) (*Repo, error) {
 	return &Repo{db: db, path: path}, nil
 }
 
+// EnsureUpgraded 确保当前打开的备份数据库结构已升级。
+func (r *Repo) EnsureUpgraded() error {
+	return upgradeRepoDB(r.db, filepath.Dir(r.path))
+}
+
 // Close 关闭数据库连接。
 func (r *Repo) Close() error {
 	if r == nil || r.db == nil {
@@ -135,29 +346,90 @@ func (r *Repo) Path() string {
 	return r.path
 }
 
-// LatestVersion 返回最新成功版本，无版本时返回 nil。
-func (r *Repo) LatestVersion() (*Version, error) {
-	row := r.db.QueryRow(`
-		SELECT version_no, dir_name, backup_at_ms, started_at_ns, finished_at_ns,
-		       total_files, total_size, added_count, modified_count, deleted_count,
-		       renamed_count, permission_changed_count, unchanged_count
-		FROM versions ORDER BY version_no DESC LIMIT 1`)
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanVersion(sc rowScanner) (*Version, error) {
 	var v Version
 	var startedNS, finishedNS int64
-	err := row.Scan(
+	err := sc.Scan(
 		&v.VersionNo, &v.DirName, &v.BackupAtMs, &startedNS, &finishedNS,
+		&v.TriggerType, &v.OperatorID, &v.OperatorName, &v.PhysicalFileCount, &v.PhysicalFileSize,
 		&v.TotalFiles, &v.TotalSize, &v.AddedCount, &v.ModifiedCount, &v.DeletedCount,
 		&v.RenamedCount, &v.PermissionChangedCount, &v.UnchangedCount,
 	)
+	if err != nil {
+		return nil, err
+	}
+	v.StartedAt = time.Unix(0, startedNS).UTC()
+	v.FinishedAt = time.Unix(0, finishedNS).UTC()
+	if v.TriggerType == "" {
+		v.TriggerType = TriggerManual
+	}
+	return &v, nil
+}
+
+func (r *Repo) queryVersions(suffix string, args ...any) ([]Version, error) {
+	rows, err := r.db.Query("SELECT "+versionColumns+" FROM versions "+suffix, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	versions := make([]Version, 0)
+	for rows.Next() {
+		v, err := scanVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		versions = append(versions, *v)
+	}
+	return versions, rows.Err()
+}
+
+// LatestVersion 返回最新成功版本，无版本时返回 nil。
+func (r *Repo) LatestVersion() (*Version, error) {
+	row := r.db.QueryRow("SELECT " + versionColumns + " FROM versions ORDER BY version_no DESC LIMIT 1")
+	v, err := scanVersion(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	v.StartedAt = time.Unix(0, startedNS).UTC()
-	v.FinishedAt = time.Unix(0, finishedNS).UTC()
-	return &v, nil
+	return v, nil
+}
+
+// ListVersions 倒序分页查询版本列表。
+func (r *Repo) ListVersions(page, pageSize int) ([]Version, int64, error) {
+	var total int64
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM versions`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	offset := (page - 1) * pageSize
+	versions, err := r.queryVersions("ORDER BY version_no DESC LIMIT ? OFFSET ?", pageSize, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return versions, total, nil
+}
+
+// AllVersions 返回全部版本（升序）。
+func (r *Repo) AllVersions() ([]Version, error) {
+	return r.queryVersions("ORDER BY version_no ASC")
+}
+
+// VersionByNo 返回指定版本，不存在返回 ErrVersionNotFound。
+func (r *Repo) VersionByNo(versionNo int64) (*Version, error) {
+	row := r.db.QueryRow("SELECT "+versionColumns+" FROM versions WHERE version_no = ?", versionNo)
+	v, err := scanVersion(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrVersionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 // ReadLatestVersion 读取指定备份目录中最新的版本信息，数据库不存在或无版本时返回 nil。
@@ -177,7 +449,7 @@ func ReadLatestVersion(backupDir string) (*Version, error) {
 func (r *Repo) LoadFiles() ([]FileRecord, error) {
 	rows, err := r.db.Query(`
 		SELECT id, rel_path, size, file_hash, birth_time_ns, mtime_ns, mode,
-		       content_version, created_at_ns, updated_at_ns
+		       content_version, storage_path, created_at_ns, updated_at_ns
 		FROM files ORDER BY rel_path ASC`)
 	if err != nil {
 		return nil, err
@@ -190,9 +462,12 @@ func (r *Repo) LoadFiles() ([]FileRecord, error) {
 		var createdNS, updatedNS int64
 		if err := rows.Scan(
 			&f.ID, &f.RelPath, &f.Size, &f.FileHash, &f.BirthTimeNS, &f.MtimeNS,
-			&f.Mode, &f.ContentVersion, &createdNS, &updatedNS,
+			&f.Mode, &f.ContentVersion, &f.StoragePath, &createdNS, &updatedNS,
 		); err != nil {
 			return nil, err
+		}
+		if f.StoragePath == "" {
+			f.StoragePath = f.RelPath
 		}
 		f.CreatedAt = time.Unix(0, createdNS).UTC()
 		f.UpdatedAt = time.Unix(0, updatedNS).UTC()
@@ -209,13 +484,19 @@ func (r *Repo) ApplyVersion(v Version, files []FileRecord, changes []FileChange,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	triggerType := v.TriggerType
+	if triggerType == "" {
+		triggerType = TriggerManual
+	}
 	_, err = tx.Exec(`
 		INSERT INTO versions (
 			version_no, dir_name, backup_at_ms, started_at_ns, finished_at_ns,
+			trigger_type, operator_id, operator_name, physical_file_count, physical_file_size,
 			total_files, total_size, added_count, modified_count, deleted_count,
 			renamed_count, permission_changed_count, unchanged_count
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.VersionNo, v.DirName, v.BackupAtMs, v.StartedAt.UTC().UnixNano(), v.FinishedAt.UTC().UnixNano(),
+		triggerType, v.OperatorID, v.OperatorName, v.PhysicalFileCount, v.PhysicalFileSize,
 		v.TotalFiles, v.TotalSize, v.AddedCount, v.ModifiedCount, v.DeletedCount,
 		v.RenamedCount, v.PermissionChangedCount, v.UnchangedCount,
 	)
@@ -236,13 +517,17 @@ func (r *Repo) ApplyVersion(v Version, files []FileRecord, changes []FileChange,
 		if updated.IsZero() {
 			updated = now
 		}
+		storagePath := f.StoragePath
+		if storagePath == "" {
+			storagePath = f.RelPath
+		}
 		if _, err := tx.Exec(`
 			INSERT INTO files (
 				rel_path, size, file_hash, birth_time_ns, mtime_ns, mode,
-				content_version, created_at_ns, updated_at_ns
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				content_version, storage_path, created_at_ns, updated_at_ns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			f.RelPath, f.Size, f.FileHash, f.BirthTimeNS, f.MtimeNS, f.Mode,
-			f.ContentVersion, created.UTC().UnixNano(), updated.UTC().UnixNano(),
+			f.ContentVersion, storagePath, created.UTC().UnixNano(), updated.UTC().UnixNano(),
 		); err != nil {
 			return fmt.Errorf("写入文件记录失败: %w", err)
 		}
@@ -358,12 +643,8 @@ func (r *Repo) ListOperations(page, pageSize int) ([]OperationLog, int64, error)
 	return logs, total, rows.Err()
 }
 
-// ListChanges 返回指定版本的全部文件变更记录。
-func (r *Repo) ListChanges(versionNo int64) ([]FileChange, error) {
-	rows, err := r.db.Query(`
-		SELECT id, version_no, change_type, path, old_path, size, file_hash,
-		       content_version, mode, old_mode, created_at_ns
-		FROM file_changes WHERE version_no = ? ORDER BY id ASC`, versionNo)
+func (r *Repo) queryChanges(query string, args ...any) ([]FileChange, error) {
+	rows, err := r.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +664,22 @@ func (r *Repo) ListChanges(versionNo int64) ([]FileChange, error) {
 		changes = append(changes, c)
 	}
 	return changes, rows.Err()
+}
+
+// ListChanges 返回指定版本的全部文件变更记录。
+func (r *Repo) ListChanges(versionNo int64) ([]FileChange, error) {
+	return r.queryChanges(`
+		SELECT id, version_no, change_type, path, old_path, size, file_hash,
+		       content_version, mode, old_mode, created_at_ns
+		FROM file_changes WHERE version_no = ? ORDER BY id ASC`, versionNo)
+}
+
+// AllChanges 返回全部文件的变更记录（按版本、ID 升序）。
+func (r *Repo) AllChanges() ([]FileChange, error) {
+	return r.queryChanges(`
+		SELECT id, version_no, change_type, path, old_path, size, file_hash,
+		       content_version, mode, old_mode, created_at_ns
+		FROM file_changes ORDER BY version_no ASC, id ASC`)
 }
 
 // SnapshotTo 使用 VACUUM INTO 生成一致性数据库快照。

@@ -56,9 +56,10 @@
               <div class="sub-text">{{ formatTime(row.last_backup_at) }}</div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('archives.actions')" width="270" fixed="right">
+          <el-table-column :label="t('archives.actions')" width="340" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">{{ t('archives.view') }}</el-button>
+              <el-button link type="primary" @click="openVersions(row)">{{ t('archiveVersions.viewBackups') }}</el-button>
               <template v-if="auth.isAdmin">
                 <el-button link type="primary" :disabled="row.backing_up" @click="triggerBackup(row)">
                   {{ t('archives.backupNow') }}
@@ -113,6 +114,9 @@
             </div>
             <div class="archive-card-actions">
               <el-button size="small" @click="openDetail(row)">{{ t('archives.view') }}</el-button>
+              <el-button size="small" type="primary" plain @click="openVersions(row)">
+                {{ t('archiveVersions.viewBackups') }}
+              </el-button>
               <template v-if="auth.isAdmin">
                 <el-button size="small" type="primary" :disabled="row.backing_up" @click="triggerBackup(row)">
                   {{ t('archives.backupNow') }}
@@ -298,12 +302,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { adminApi, archiveApi } from '@/api'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import type { Archive, ArchiveOperation } from '@/types'
 
 const { t } = useI18n()
+const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
@@ -674,6 +680,10 @@ const opsTotal = ref(0)
 const opsPage = ref(1)
 const opsPageSize = 10
 const opsLoading = ref(false)
+
+function openVersions(row: Archive) {
+  router.push({ name: 'archive-versions', params: { id: row.id } })
+}
 
 async function openDetail(row: Archive) {
   detail.value = row

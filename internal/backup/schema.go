@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS versions (
     backup_at_ms INTEGER NOT NULL,
     started_at_ns INTEGER NOT NULL,
     finished_at_ns INTEGER NOT NULL,
+    trigger_type TEXT NOT NULL DEFAULT 'manual',
+    operator_id INTEGER NOT NULL DEFAULT 0,
+    operator_name TEXT NOT NULL DEFAULT '',
+    physical_file_count INTEGER NOT NULL DEFAULT 0,
+    physical_file_size INTEGER NOT NULL DEFAULT 0,
     total_files INTEGER NOT NULL DEFAULT 0,
     total_size INTEGER NOT NULL DEFAULT 0,
     added_count INTEGER NOT NULL DEFAULT 0,
@@ -31,6 +36,7 @@ CREATE TABLE IF NOT EXISTS files (
     mtime_ns INTEGER NOT NULL,
     mode INTEGER NOT NULL DEFAULT 0,
     content_version INTEGER NOT NULL DEFAULT 0,
+    storage_path TEXT NOT NULL DEFAULT '',
     created_at_ns INTEGER NOT NULL,
     updated_at_ns INTEGER NOT NULL
 );

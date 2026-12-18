@@ -37,6 +37,8 @@
 | 404 | `NOT_FOUND` | `errors.not_found` | 资源不存在 |
 | 404 | `USER_NOT_FOUND` | `errors.user_not_found` | 用户不存在 |
 | 404 | `ARCHIVE_NOT_FOUND` | `errors.archive_not_found` | 档案库不存在 |
+| 404 | `ARCHIVE_VERSION_NOT_FOUND` | `errors.archive_version_not_found` | 备份版本不存在 |
+| 404 | `ARCHIVE_FILE_NOT_FOUND` | `errors.archive_file_not_found` | 备份中不存在该文件或目录 |
 | 409 | `USERNAME_EXISTS` | `errors.username_exists` | 用户名已被占用 |
 | 409 | `SETUP_REQUIRED` | `errors.setup_required` | 应用尚未初始化 |
 | 409 | `SETUP_COMPLETED` | `errors.setup_completed` | 应用已完成初始化 |
@@ -45,6 +47,7 @@
 | 409 | `ARCHIVE_PATH_IMMUTABLE` | `errors.archive_path_immutable` | 档案库已有备份版本，不能修改目录 |
 | 409 | `ARCHIVE_BUSY` | `errors.archive_busy` | 档案库正在备份，禁止修改或删除 |
 | 409 | `BACKUP_IN_PROGRESS` | `errors.backup_in_progress` | 该档案库已有备份正在执行 |
+| 409 | `ARCHIVE_BACKUP_UNAVAILABLE` | `errors.archive_backup_unavailable` | 档案库尚未产生备份版本 |
 | 429 | `RATE_LIMITED` | `errors.rate_limited` | 登录尝试次数过多 |
 | 500 | `BACKUP_FAILED` | `errors.backup_failed` | 备份执行失败 |
 | 500 | `INTERNAL` | `errors.internal` | 服务器内部错误 |

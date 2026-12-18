@@ -33,5 +33,8 @@
   {"id": "errors.archive_path_immutable", "other": "档案库已有备份版本，不能修改目录"},
   {"id": "errors.archive_busy", "other": "档案库正在备份，请稍后再试"},
   {"id": "errors.backup_in_progress", "other": "该档案库已有备份正在执行"},
-  {"id": "errors.backup_failed", "other": "备份执行失败"}
+  {"id": "errors.backup_failed", "other": "备份执行失败"},
+  {"id": "errors.archive_version_not_found", "other": "备份版本不存在"},
+  {"id": "errors.archive_file_not_found", "other": "备份中不存在该文件或目录"},
+  {"id": "errors.archive_backup_unavailable", "other": "档案库尚未产生备份版本"}
 ]

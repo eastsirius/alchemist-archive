@@ -22,6 +22,7 @@ type RunInput struct {
 	BackupDir    string
 	OperatorID   int64
 	OperatorName string
+	TriggerType  string
 }
 
 // RunResult 是一次成功备份的结果。
@@ -86,6 +87,10 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			})
 		}
 		return nil, cause
+	}
+
+	if err := repo.EnsureUpgraded(); err != nil {
+		return fail(err)
 	}
 
 	latest, err := repo.LatestVersion()
@@ -185,6 +190,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			MtimeNS:        item.MtimeNS,
 			Mode:           item.Mode,
 			ContentVersion: item.ContentVersion,
+			StoragePath:    prevStoragePath(item.Prev),
 			CreatedAt:      prevCreatedAt(item.Prev, now),
 			UpdatedAt:      now,
 		})
@@ -198,6 +204,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			MtimeNS:        item.MtimeNS,
 			Mode:           item.Mode,
 			ContentVersion: item.ContentVersion,
+			StoragePath:    prevStoragePath(item.Prev),
 			CreatedAt:      prevCreatedAt(item.Prev, now),
 			UpdatedAt:      now,
 		})
@@ -222,6 +229,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			MtimeNS:        item.MtimeNS,
 			Mode:           item.Mode,
 			ContentVersion: versionNo,
+			StoragePath:    item.Path,
 			CreatedAt:      prevCreatedAt(item.Prev, now),
 			UpdatedAt:      now,
 		})
@@ -246,6 +254,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			MtimeNS:        item.MtimeNS,
 			Mode:           item.Mode,
 			ContentVersion: versionNo,
+			StoragePath:    item.Path,
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		})
@@ -269,6 +278,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 			MtimeNS:        item.MtimeNS,
 			Mode:           item.Mode,
 			ContentVersion: item.ContentVersion,
+			StoragePath:    prevStoragePath(item.Prev),
 			CreatedAt:      prevCreatedAt(item.Prev, now),
 			UpdatedAt:      now,
 		})
@@ -320,19 +330,38 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 		stats.TotalSize += f.Size
 	}
 
+	var physicalCount, physicalSize int64
+	for _, item := range plan.Modified {
+		physicalCount++
+		physicalSize += item.Size
+	}
+	for _, item := range plan.Added {
+		physicalCount++
+		physicalSize += item.Size
+	}
+
 	// 写入数据库前保留回滚副本。
 	_ = os.Remove(rollbackPath)
 	if err := copyRawFile(BackupDBPath(in.BackupDir), rollbackPath); err != nil {
 		return fail(fmt.Errorf("创建数据库回滚副本失败: %w", err))
 	}
 
+	triggerType := in.TriggerType
+	if triggerType == "" {
+		triggerType = TriggerManual
+	}
 	version := Version{
-		VersionNo:  versionNo,
-		DirName:    dirName,
-		BackupAtMs: ts,
-		StartedAt:  startedAt,
-		FinishedAt: finishedAt,
-		Stats:      stats,
+		VersionNo:         versionNo,
+		DirName:           dirName,
+		BackupAtMs:        ts,
+		StartedAt:         startedAt,
+		FinishedAt:        finishedAt,
+		TriggerType:       triggerType,
+		OperatorID:        in.OperatorID,
+		OperatorName:      in.OperatorName,
+		PhysicalFileCount: physicalCount,
+		PhysicalFileSize:  physicalSize,
+		Stats:             stats,
 	}
 	logDetail := map[string]any{
 		"version_no":   versionNo,
@@ -368,6 +397,16 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 	_ = os.Remove(rollbackPath)
 
 	return &RunResult{VersionNo: versionNo, DirName: dirName, Stats: stats}, nil
+}
+
+func prevStoragePath(prev *FileRecord) string {
+	if prev == nil {
+		return ""
+	}
+	if prev.StoragePath != "" {
+		return prev.StoragePath
+	}
+	return prev.RelPath
 }
 
 func prevCreatedAt(prev *FileRecord, fallback time.Time) time.Time {
