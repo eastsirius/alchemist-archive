@@ -27,6 +27,7 @@
 | 400 | `NAME_REQUIRED` | `errors.name_required` | 名称不能为空 |
 | 400 | `NAME_TOO_LONG` | `errors.name_too_long` | 名称超过长度限制 |
 | 400 | `INVALID_SETTING` | `errors.invalid_setting` | 系统设置值不合法 |
+| 400 | `ARCHIVE_PATH_INVALID` | `errors.archive_path_invalid` | 档案库目录路径无效或不可访问 |
 | 401 | `UNAUTHORIZED` | `errors.unauthorized` | 未登录或会话失效 |
 | 401 | `INVALID_CREDENTIALS` | `errors.invalid_credentials` | 用户名或密码错误 |
 | 403 | `FORBIDDEN` | `errors.forbidden` | 通用无权限 |
@@ -35,16 +36,23 @@
 | 403 | `CSRF` | `errors.csrf` | CSRF 校验失败 |
 | 404 | `NOT_FOUND` | `errors.not_found` | 资源不存在 |
 | 404 | `USER_NOT_FOUND` | `errors.user_not_found` | 用户不存在 |
+| 404 | `ARCHIVE_NOT_FOUND` | `errors.archive_not_found` | 档案库不存在 |
 | 409 | `USERNAME_EXISTS` | `errors.username_exists` | 用户名已被占用 |
 | 409 | `SETUP_REQUIRED` | `errors.setup_required` | 应用尚未初始化 |
 | 409 | `SETUP_COMPLETED` | `errors.setup_completed` | 应用已完成初始化 |
+| 409 | `ARCHIVE_NAME_EXISTS` | `errors.archive_name_exists` | 档案库名称已存在 |
+| 409 | `ARCHIVE_PATH_CONFLICT` | `errors.archive_path_conflict` | 档案库目录冲突（相同、嵌套或被其他档案库占用） |
+| 409 | `ARCHIVE_PATH_IMMUTABLE` | `errors.archive_path_immutable` | 档案库已有备份版本，不能修改目录 |
+| 409 | `ARCHIVE_BUSY` | `errors.archive_busy` | 档案库正在备份，禁止修改或删除 |
+| 409 | `BACKUP_IN_PROGRESS` | `errors.backup_in_progress` | 该档案库已有备份正在执行 |
 | 429 | `RATE_LIMITED` | `errors.rate_limited` | 登录尝试次数过多 |
+| 500 | `BACKUP_FAILED` | `errors.backup_failed` | 备份执行失败 |
 | 500 | `INTERNAL` | `errors.internal` | 服务器内部错误 |
-| 501 | `NOT_IMPLEMENTED` | `errors.not_implemented` | 功能尚未实现（框架期占位） |
+| 501 | `NOT_IMPLEMENTED` | `errors.not_implemented` | 功能尚未实现（备份任务占位） |
 
 ## 说明
 
-- 普通用户调用管理员接口或业务写接口，统一返回 `403 NOT_ADMIN`。
-- 管理员调用尚未实现的业务写接口，返回 `501 NOT_IMPLEMENTED`。
+- 普通用户调用管理员接口或档案库写接口，统一返回 `403 NOT_ADMIN`。
+- 管理员调用尚未实现的备份任务写接口，返回 `501 NOT_IMPLEMENTED`。
 - 飞牛模式认证失败返回 401；用户被禁用返回 403 `DISABLED`。
 - 普通部署写操作缺少或错误的 CSRF 令牌返回 403 `CSRF`。

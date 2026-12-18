@@ -218,6 +218,11 @@ func TestStandaloneFlow(t *testing.T) {
 	}
 
 	resp, data = s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{}, nil, true)
+	if resp.StatusCode != http.StatusBadRequest || errorCode(t, data) != "NAME_REQUIRED" {
+		t.Fatalf("管理员提交空档案库参数应 400 NAME_REQUIRED，实际 %d %s", resp.StatusCode, data)
+	}
+
+	resp, data = s.do(t, admin, http.MethodPost, "/api/v1/backup-tasks", map[string]any{}, nil, true)
 	if resp.StatusCode != http.StatusNotImplemented || errorCode(t, data) != "NOT_IMPLEMENTED" {
 		t.Fatalf("管理员调用占位写接口 = %d %s", resp.StatusCode, data)
 	}

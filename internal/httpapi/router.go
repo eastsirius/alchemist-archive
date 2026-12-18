@@ -40,6 +40,8 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		authed.POST("/auth/password", h.changePassword)
 
 		authed.GET("/archives", h.listArchives)
+		authed.GET("/archives/:id", h.getArchive)
+		authed.GET("/archives/:id/operations", h.listArchiveOperations)
 		authed.GET("/backup-tasks", h.listBackupTasks)
 		authed.GET("/backup-runs", h.listBackupRuns)
 
@@ -54,9 +56,10 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 
 		writes := authed.Group("")
 		writes.Use(h.requireAdmin())
-		writes.POST("/archives", h.notImplemented)
-		writes.PATCH("/archives/:id", h.notImplemented)
-		writes.DELETE("/archives/:id", h.notImplemented)
+		writes.POST("/archives", h.createArchive)
+		writes.PATCH("/archives/:id", h.updateArchive)
+		writes.DELETE("/archives/:id", h.deleteArchive)
+		writes.POST("/archives/:id/backups", h.startArchiveBackup)
 		writes.POST("/backup-tasks", h.notImplemented)
 		writes.PATCH("/backup-tasks/:id", h.notImplemented)
 		writes.DELETE("/backup-tasks/:id", h.notImplemented)

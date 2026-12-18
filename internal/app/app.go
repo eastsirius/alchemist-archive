@@ -51,6 +51,9 @@ func New(cfg config.Config, log *slog.Logger) (*App, error) {
 
 // Close 释放资源。
 func (a *App) Close() error {
+	if a.Service != nil {
+		a.Service.Close()
+	}
 	if a.DB == nil {
 		return nil
 	}

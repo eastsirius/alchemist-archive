@@ -25,5 +25,13 @@
   {"id": "errors.name_required", "other": "名称不能为空"},
   {"id": "errors.name_too_long", "other": "名称不能超过 128 个字符"},
   {"id": "errors.invalid_setting", "other": "配置值不合法"},
-  {"id": "errors.not_implemented", "other": "该功能正在开发中"}
+  {"id": "errors.not_implemented", "other": "该功能正在开发中"},
+  {"id": "errors.archive_not_found", "other": "档案库不存在"},
+  {"id": "errors.archive_name_exists", "other": "档案库名称已存在"},
+  {"id": "errors.archive_path_invalid", "other": "目录路径无效或不可访问"},
+  {"id": "errors.archive_path_conflict", "other": "目录路径冲突"},
+  {"id": "errors.archive_path_immutable", "other": "档案库已有备份版本，不能修改目录"},
+  {"id": "errors.archive_busy", "other": "档案库正在备份，请稍后再试"},
+  {"id": "errors.backup_in_progress", "other": "该档案库已有备份正在执行"},
+  {"id": "errors.backup_failed", "other": "备份执行失败"}
 ]

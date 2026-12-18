@@ -1,5 +1,13 @@
 import api from './client'
-import type { Me, Paginated, PublicInfo, Settings, User } from '@/types'
+import type {
+  Archive,
+  ArchiveOperation,
+  Me,
+  Paginated,
+  PublicInfo,
+  Settings,
+  User,
+} from '@/types'
 
 export interface UserListParams {
   query?: string
@@ -65,9 +73,47 @@ export const adminApi = {
   },
 }
 
+export interface ArchiveListParams {
+  query?: string
+  page?: number
+  page_size?: number
+}
+
+export interface CreateArchivePayload {
+  name: string
+  description: string
+  data_dir: string
+  backup_dir: string
+}
+
+export interface UpdateArchivePayload {
+  name?: string
+  description?: string
+  data_dir?: string
+  backup_dir?: string
+}
+
 export const archiveApi = {
-  listArchives() {
-    return api.get<Paginated<unknown>>('/archives')
+  listArchives(params: ArchiveListParams = {}) {
+    return api.get<Paginated<Archive>>('/archives', { params })
+  },
+  getArchive(id: number) {
+    return api.get<Archive>(`/archives/${id}`)
+  },
+  createArchive(payload: CreateArchivePayload) {
+    return api.post<Archive>('/archives', payload)
+  },
+  updateArchive(id: number, payload: UpdateArchivePayload) {
+    return api.patch<Archive>(`/archives/${id}`, payload)
+  },
+  deleteArchive(id: number, deleteBackupData: boolean) {
+    return api.delete(`/archives/${id}`, { params: { delete_backup_data: deleteBackupData } })
+  },
+  startBackup(id: number) {
+    return api.post(`/archives/${id}/backups`)
+  },
+  listOperations(id: number, params: { page?: number; page_size?: number } = {}) {
+    return api.get<Paginated<ArchiveOperation>>(`/archives/${id}/operations`, { params })
   },
   listTasks() {
     return api.get<Paginated<unknown>>('/backup-tasks')

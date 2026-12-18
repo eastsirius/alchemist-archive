@@ -56,4 +56,13 @@ var (
 	NameTooLong        = New(http.StatusBadRequest, "NAME_TOO_LONG", "errors.name_too_long")
 	InvalidSetting     = New(http.StatusBadRequest, "INVALID_SETTING", "errors.invalid_setting")
 	NotImplemented     = New(http.StatusNotImplemented, "NOT_IMPLEMENTED", "errors.not_implemented")
+
+	ArchiveNotFound      = New(http.StatusNotFound, "ARCHIVE_NOT_FOUND", "errors.archive_not_found")
+	ArchiveNameExists    = New(http.StatusConflict, "ARCHIVE_NAME_EXISTS", "errors.archive_name_exists")
+	ArchivePathInvalid   = New(http.StatusBadRequest, "ARCHIVE_PATH_INVALID", "errors.archive_path_invalid")
+	ArchivePathConflict  = New(http.StatusConflict, "ARCHIVE_PATH_CONFLICT", "errors.archive_path_conflict")
+	ArchivePathImmutable = New(http.StatusConflict, "ARCHIVE_PATH_IMMUTABLE", "errors.archive_path_immutable")
+	ArchiveBusy          = New(http.StatusConflict, "ARCHIVE_BUSY", "errors.archive_busy")
+	BackupInProgress     = New(http.StatusConflict, "BACKUP_IN_PROGRESS", "errors.backup_in_progress")
+	BackupFailed         = New(http.StatusInternalServerError, "BACKUP_FAILED", "errors.backup_failed")
 )

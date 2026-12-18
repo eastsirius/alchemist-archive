@@ -3,9 +3,9 @@ info:
   title: 炼金术师的档案室 API
   version: 0.1.0-0
   description: |
-    初始框架 API。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
+    API 文档。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
     `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
-    档案库、备份任务、备份记录当前仅提供占位查询接口。
+    档案库管理已实现；备份任务、备份记录当前仅提供占位查询接口。
 servers:
   - url: /api/v1
     description: 根路径
@@ -17,6 +17,7 @@ tags:
   - name: 认证
   - name: 用户管理
   - name: 系统设置
+  - name: 档案库
   - name: 业务占位
 
 security:
@@ -287,47 +288,181 @@ paths:
 
   /archives:
     get:
-      tags: [业务占位]
-      summary: 档案库占位列表
+      tags: [档案库]
+      summary: 档案库分页列表
+      parameters:
+        - in: query
+          name: query
+          schema:
+            type: string
+          description: 名称、描述或目录关键字
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
-          description: 空列表
+          description: 档案库分页列表
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmptyList'
+                $ref: '#/components/schemas/ArchiveList'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
-      tags: [业务占位]
-      summary: 新建档案库（框架期未实现）
+      tags: [档案库]
+      summary: 新建档案库（仅管理员）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveCreateRequest'
       responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Archive'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /archives/{id}:
+    get:
+      tags: [档案库]
+      summary: 档案库详情
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 档案库详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Archive'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
-      tags: [业务占位]
-      summary: 修改档案库（框架期未实现）
+      tags: [档案库]
+      summary: 修改档案库（仅管理员）
       parameters:
         - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveUpdateRequest'
       responses:
+        '200':
+          description: 已修改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Archive'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
-      tags: [业务占位]
-      summary: 删除档案库（框架期未实现）
+      tags: [档案库]
+      summary: 删除档案库（仅管理员）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: delete_backup_data
+          schema:
+            type: boolean
+            default: false
+          description: 是否同时删除备份目录中的备份数据
+      responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /archives/{id}/backups:
+    post:
+      tags: [档案库]
+      summary: 触发档案库差异备份（仅管理员，后台异步执行）
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
+        '202':
+          description: 已开始执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupAccepted'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /archives/{id}/operations:
+    get:
+      tags: [档案库]
+      summary: 档案库操作历史（备份管理相关操作）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 操作历史分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveOperationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /backup-tasks:
     get:
@@ -597,6 +732,190 @@ components:
           items: {}
         total:
           type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    ArchiveStats:
+      type: object
+      required: [total_files, total_size, added_count, modified_count, deleted_count, renamed_count, permission_changed_count, unchanged_count]
+      properties:
+        total_files:
+          type: integer
+          format: int64
+        total_size:
+          type: integer
+          format: int64
+        added_count:
+          type: integer
+          format: int64
+        modified_count:
+          type: integer
+          format: int64
+        deleted_count:
+          type: integer
+          format: int64
+        renamed_count:
+          type: integer
+          format: int64
+        permission_changed_count:
+          type: integer
+          format: int64
+        unchanged_count:
+          type: integer
+          format: int64
+
+    Archive:
+      type: object
+      required: [id, name, description, data_dir, backup_dir, last_version, backing_up, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        data_dir:
+          type: string
+          description: 本地数据目录绝对路径
+        backup_dir:
+          type: string
+          description: 备份数据库目录绝对路径
+        last_version:
+          type: integer
+          format: int64
+        last_backup_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_backup_status:
+          type: string
+          enum: ['', success, failed]
+        last_backup_error:
+          type: string
+        backing_up:
+          type: boolean
+        latest_dir_name:
+          type: string
+          description: 最新版本目录名（毫秒时间戳）
+        stats:
+          allOf:
+            - $ref: '#/components/schemas/ArchiveStats'
+          nullable: true
+        created_by:
+          type: integer
+          format: int64
+        updated_by:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ArchiveList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Archive'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    ArchiveCreateRequest:
+      type: object
+      required: [name, data_dir, backup_dir]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        data_dir:
+          type: string
+          description: 必须为已存在的绝对路径目录
+        backup_dir:
+          type: string
+          description: 绝对路径目录，不存在时自动创建
+
+    ArchiveUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        data_dir:
+          type: string
+          description: 仅在尚未产生备份版本时允许修改
+        backup_dir:
+          type: string
+          description: 仅在尚未产生备份版本时允许修改
+
+    BackupAccepted:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [running]
+
+    ArchiveOperation:
+      type: object
+      required: [id, op_type, status, operator_id, operator_name, detail, error_message, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        op_type:
+          type: string
+          enum: [archive.create, archive.update, backup.create]
+        version_no:
+          type: integer
+          format: int64
+          nullable: true
+        status:
+          type: string
+          enum: [success, failed]
+        operator_id:
+          type: integer
+          format: int64
+        operator_name:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ArchiveOperationList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveOperation'
+        total:
+          type: integer
+          format: int64
         page:
           type: integer
         page_size:
