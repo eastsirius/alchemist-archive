@@ -122,8 +122,15 @@ func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 	return nil
 }
 
+// scheduledOpMeta 是计划任务执行备份/删除时写入审计信息的元数据。
+type scheduledOpMeta struct {
+	TaskID    int64
+	TaskName  string
+	TaskRunID int64
+}
+
 // RunScheduled 同步执行一次计划备份，并在结束后更新档案库最近备份状态。
-func (m *BackupManager) RunScheduled(ctx context.Context, archive *model.Archive, operatorName string) error {
+func (m *BackupManager) RunScheduled(ctx context.Context, archive *model.Archive, meta scheduledOpMeta) error {
 	m.mu.Lock()
 	if _, ok := m.running[archive.ID]; ok {
 		m.mu.Unlock()
@@ -152,8 +159,11 @@ func (m *BackupManager) RunScheduled(ctx context.Context, archive *model.Archive
 		DataDir:      archive.DataDir,
 		BackupDir:    m.archiveBackupDir(archiveID),
 		OperatorID:   0,
-		OperatorName: operatorName,
+		OperatorName: meta.TaskName,
 		TriggerType:  backup.TriggerScheduled,
+		TaskID:       meta.TaskID,
+		TaskName:     meta.TaskName,
+		TaskRunID:    meta.TaskRunID,
 	})
 	now := time.Now().UTC()
 	if err != nil {
@@ -169,7 +179,7 @@ func (m *BackupManager) RunScheduled(ctx context.Context, archive *model.Archive
 }
 
 // DeleteScheduled 同步执行计划版本保留清理，validate 在校验并加锁后同步执行。
-func (m *BackupManager) DeleteScheduled(ctx context.Context, archive *model.Archive, versions []int64, operatorName string, validate func() error) error {
+func (m *BackupManager) DeleteScheduled(ctx context.Context, archive *model.Archive, versions []int64, meta scheduledOpMeta, validate func() error) error {
 	m.mu.Lock()
 	if _, ok := m.running[archive.ID]; ok {
 		m.mu.Unlock()
@@ -203,7 +213,11 @@ func (m *BackupManager) DeleteScheduled(ctx context.Context, archive *model.Arch
 		BackupDir:    backupDir,
 		Versions:     versionList,
 		OperatorID:   0,
-		OperatorName: operatorName,
+		OperatorName: meta.TaskName,
+		TriggerType:  backup.TriggerScheduled,
+		TaskID:       meta.TaskID,
+		TaskName:     meta.TaskName,
+		TaskRunID:    meta.TaskRunID,
 	})
 	if err != nil {
 		return err
@@ -264,6 +278,7 @@ func (m *BackupManager) StartDelete(archive *model.Archive, versions []int64, ac
 			Versions:     versionList,
 			OperatorID:   operatorID,
 			OperatorName: operatorName,
+			TriggerType:  backup.TriggerManual,
 		})
 		if err != nil {
 			return

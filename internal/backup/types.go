@@ -113,6 +113,26 @@ type OperationLog struct {
 	CreatedAt    time.Time       `json:"created_at"`
 }
 
+func addOperationMeta(detail map[string]any, triggerType string, taskID int64, taskName string, taskRunID int64) map[string]any {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	if triggerType == "" {
+		triggerType = TriggerManual
+	}
+	detail["trigger_type"] = triggerType
+	if taskID > 0 {
+		detail["task_id"] = taskID
+	}
+	if taskName != "" {
+		detail["task_name"] = taskName
+	}
+	if taskRunID > 0 {
+		detail["task_run_id"] = taskRunID
+	}
+	return detail
+}
+
 // LogInput 用于写入操作日志。
 type LogInput struct {
 	OpType       string

@@ -23,6 +23,9 @@ type RunInput struct {
 	OperatorID   int64
 	OperatorName string
 	TriggerType  string
+	TaskID       int64
+	TaskName     string
+	TaskRunID    int64
 }
 
 // RunResult 是一次成功备份的结果。
@@ -82,6 +85,7 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 				Status:       StatusFailed,
 				OperatorID:   in.OperatorID,
 				OperatorName: in.OperatorName,
+				Detail:       addOperationMeta(map[string]any{}, in.TriggerType, in.TaskID, in.TaskName, in.TaskRunID),
 				ErrorMessage: cause.Error(),
 				CreatedAt:    time.Now().UTC(),
 			})
@@ -363,12 +367,12 @@ func Run(ctx context.Context, in RunInput) (*RunResult, error) {
 		PhysicalFileSize:  physicalSize,
 		Stats:             stats,
 	}
-	logDetail := map[string]any{
+	logDetail := addOperationMeta(map[string]any{
 		"version_no":   versionNo,
 		"dir_name":     dirName,
 		"backup_at_ms": ts,
 		"stats":        stats,
-	}
+	}, triggerType, in.TaskID, in.TaskName, in.TaskRunID)
 	opLog := LogInput{
 		OpType:       OpBackupCreate,
 		VersionNo:    &versionNo,

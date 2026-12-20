@@ -27,6 +27,10 @@ type DeleteInput struct {
 	Versions     []int64
 	OperatorID   int64
 	OperatorName string
+	TriggerType  string
+	TaskID       int64
+	TaskName     string
+	TaskRunID    int64
 }
 
 // DeleteResult 是版本删除的结果。
@@ -51,6 +55,10 @@ type deleteJournal struct {
 	BackupDir         string           `json:"backup_dir"`
 	OperatorID        int64            `json:"operator_id"`
 	OperatorName      string           `json:"operator_name"`
+	TriggerType       string           `json:"trigger_type"`
+	TaskID            int64            `json:"task_id"`
+	TaskName          string           `json:"task_name"`
+	TaskRunID         int64            `json:"task_run_id"`
 	DeletedVersions   []int64          `json:"deleted_versions"`
 	AllDeleted        bool             `json:"all_deleted"`
 	BackedUpSnapshots []string         `json:"backed_up_snapshots"`
@@ -211,6 +219,10 @@ func DeleteVersions(ctx context.Context, in DeleteInput) (*DeleteResult, error) 
 		BackupDir:         in.BackupDir,
 		OperatorID:        in.OperatorID,
 		OperatorName:      in.OperatorName,
+		TriggerType:       in.TriggerType,
+		TaskID:            in.TaskID,
+		TaskName:          in.TaskName,
+		TaskRunID:         in.TaskRunID,
 		DeletedVersions:   requested,
 		AllDeleted:        allDeleted,
 		BackedUpSnapshots: backedSnapshots,
@@ -268,12 +280,12 @@ func DeleteVersions(ctx context.Context, in DeleteInput) (*DeleteResult, error) 
 	for _, v := range remainingVersions {
 		remainingNos = append(remainingNos, v.VersionNo)
 	}
-	detail := map[string]any{
+	detail := addOperationMeta(map[string]any{
 		"deleted_versions":   requested,
 		"remaining_versions": remainingNos,
 		"all_deleted":        false,
 		"db_backup_path":     opBackupDir,
-	}
+	}, in.TriggerType, in.TaskID, in.TaskName, in.TaskRunID)
 	opLog := LogInput{
 		OpType:       OpBackupDelete,
 		Status:       StatusSuccess,
@@ -357,12 +369,12 @@ func deleteAll(ctx context.Context, repo *Repo, backupDir string, journal *delet
 	if err := callDeleteHook("after_move"); err != nil {
 		return err
 	}
-	detail := map[string]any{
+	detail := addOperationMeta(map[string]any{
 		"deleted_versions":   journal.DeletedVersions,
 		"remaining_versions": []int64{},
 		"all_deleted":        true,
 		"db_backup_path":     filepath.Join(backupDir, DeleteBackupDirName, journal.OpID),
-	}
+	}, journal.TriggerType, journal.TaskID, journal.TaskName, journal.TaskRunID)
 	return repo.ResetAllVersions(LogInput{
 		OpType:       OpBackupDelete,
 		Status:       StatusSuccess,
@@ -677,11 +689,11 @@ func rollbackDelete(backupDir, stagingDir, opBackupDir string, journal *deleteJo
 		if len(errMsg) > 1000 {
 			errMsg = errMsg[:1000]
 		}
-		detail := map[string]any{
+		detail := addOperationMeta(map[string]any{
 			"deleted_versions": journal.DeletedVersions,
 			"all_deleted":      journal.AllDeleted,
 			"db_backup_path":   opBackupDir,
-		}
+		}, journal.TriggerType, journal.TaskID, journal.TaskName, journal.TaskRunID)
 		failLog := LogInput{
 			OpType:       OpBackupDelete,
 			Status:       StatusFailed,

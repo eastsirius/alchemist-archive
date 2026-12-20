@@ -77,4 +77,5 @@ var (
 	BackupTaskArchiveRequired = New(http.StatusBadRequest, "BACKUP_TASK_ARCHIVE_REQUIRED", "errors.backup_task_archive_required")
 	BackupTaskScheduleInvalid = New(http.StatusBadRequest, "BACKUP_TASK_SCHEDULE_INVALID", "errors.backup_task_schedule_invalid")
 	BackupTaskStageInvalid    = New(http.StatusBadRequest, "BACKUP_TASK_STAGE_INVALID", "errors.backup_task_stage_invalid")
+	BackupRunNotFound         = New(http.StatusNotFound, "BACKUP_RUN_NOT_FOUND", "errors.backup_run_not_found")
 )

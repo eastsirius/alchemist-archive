@@ -4,7 +4,10 @@ import type {
   ArchiveDirListing,
   ArchiveFileHistory,
   ArchiveOperation,
+  ArchiveBackupRecord,
   ArchiveVersion,
+  BackupRun,
+  BackupRunDetail,
   BackupTask,
   BackupTaskTriggerType,
   DirectoryListing,
@@ -127,6 +130,22 @@ export interface BackupTaskListParams {
   page_size?: number
 }
 
+export interface BackupRunListParams {
+  query?: string
+  status?: string
+  page?: number
+  page_size?: number
+}
+
+export const backupRecordApi = {
+  listRuns(params: BackupRunListParams = {}) {
+    return api.get<Paginated<BackupRun>>('/backup-runs', { params })
+  },
+  getRun(id: number) {
+    return api.get<BackupRunDetail>(`/backup-runs/${id}`)
+  },
+}
+
 export const backupTaskApi = {
   listTasks(params: BackupTaskListParams = {}) {
     return api.get<Paginated<BackupTask>>('/backup-tasks', { params })
@@ -166,6 +185,9 @@ export const archiveApi = {
   },
   listOperations(id: number, params: { page?: number; page_size?: number } = {}) {
     return api.get<Paginated<ArchiveOperation>>(`/archives/${id}/operations`, { params })
+  },
+  listBackupRecords(id: number, params: { page?: number; page_size?: number } = {}) {
+    return api.get<Paginated<ArchiveBackupRecord>>(`/archives/${id}/backup-records`, { params })
   },
   listVersions(id: number, params: { page?: number; page_size?: number } = {}) {
     return api.get<Paginated<ArchiveVersion>>(`/archives/${id}/versions`, { params })

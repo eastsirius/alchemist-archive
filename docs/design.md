@@ -3,7 +3,7 @@
 - 应用中文名：炼金术师的档案室
 - 应用英文名：Alchemist's Archive
 - 代码项目名：`alchemist-archive`
-- 应用版本：`0.1.0-3`
+- 应用版本：`0.1.0-4`
 - 文档状态：已确认
 
 ## 一、总体方案
@@ -27,7 +27,7 @@
 |---|---|
 | 档案库 | 备份数据的归集单元，对应后端资源 `archive` |
 | 备份任务 | 备份计划，关联一到多个档案库并触发备份与多阶段版本管理 |
-| 备份记录 | 备份任务的执行历史，当前仍为占位 |
+| 备份记录 | 备份任务执行记录与档案库备份创建/删除记录 |
 | 飞牛用户 | `auth_source=fnos`，按 `X-Trim-Userid` 识别 |
 | 本地用户 | `auth_source=local`，用户名 + 密码登录 |
 | 管理员 | `is_platform_admin=true`，拥有全部权限 |
@@ -197,7 +197,7 @@ internal/app           依赖装配
 | POST | `/api/v1/auth/password` | 修改本人密码（普通部署本地账号） |
 | GET | `/api/v1/archives` | 档案库占位列表 |
 | GET | `/api/v1/backup-tasks` | 备份任务列表（见第十七章） |
-| GET | `/api/v1/backup-runs` | 备份记录占位列表 |
+| GET | `/api/v1/backup-runs` | 备份记录列表（见第十八章） |
 
 管理员接口：
 
@@ -210,7 +210,7 @@ internal/app           依赖装配
 | GET | `/api/v1/admin/settings` | 读取全局配置 |
 | PUT | `/api/v1/admin/settings` | 保存全局配置 |
 
-业务写接口：档案库与备份任务的创建、修改、删除接口普通用户 403、管理员可执行；`POST /api/v1/backup-tasks/:id/run` 与备份记录仍为占位（501）。
+业务写接口：档案库与备份任务的创建、修改、删除接口普通用户 403、管理员可执行；`POST /api/v1/backup-tasks/:id/run` 仍为占位（501）。
 
 所有路由同时注册根路径与 `/app/alchemist-archive` 前缀。普通部署写接口启用 CSRF；飞牛模式仅监听 Socket，不启用 CSRF。
 
@@ -268,7 +268,7 @@ internal/app           依赖装配
 
 - 双模式认证与部署适配
 - 用户管理、角色与权限骨架
-- 概览、档案库管理、备份任务、备份记录占位页面
+- 概览、档案库管理、备份任务、备份记录页面
 - 系统设置最小持久化
 - Docker、Compose、飞牛应用包、构建脚本、文档、测试
 - 中文 README 重写
@@ -452,7 +452,6 @@ internal/app           依赖装配
 - “备份任务”即备份计划，用于触发所关联档案库的计划备份，并按多阶段规则清理计划创建的备份版本。
 - 一个备份任务关联 1 到多个档案库；同一档案库同一时间只能属于一个启用状态的备份任务（停用任务可共享）。
 - 备份任务按顺序逐个处理关联档案库；单个档案库失败或忙碌（正在备份/删除版本）时跳过该档案库，不影响其他档案库。
-- “备份记录”模块保持占位，不记录计划执行历史。
 - 手动备份（`trigger_type=manual`）不受备份任务版本管理影响，清理时始终忽略。
 
 ### 17.2 数据模型
@@ -515,3 +514,55 @@ internal/app           依赖装配
   - 管理员可新建、编辑、删除；删除提示不删除已有备份版本。
 - 新建/编辑弹窗采用四步向导：通用配置 -> 备份配置 -> 备份管理配置 -> 确认信息；前 3 步为可编辑配置并逐步校验，确认页只读汇总全部配置后提交。
 - 通用配置包含名称、描述、启用状态、关联档案库；备份配置包含四种触发方式动态字段；备份管理配置为阶段编辑器（第一阶段固定不可删除、无间隔；可追加/删除后续阶段）。
+
+## 十八、备份记录（已实现）
+
+### 18.1 两类记录
+
+- **独立备份记录**：对应“备份记录”菜单 `/runs`，记录备份任务每次执行，每次触发生成一条 `backup_runs` 记录，并在其下记录每个关联档案库的执行情况及关联的档案库备份记录快照。
+- **档案库备份记录**：复用各档案库备份数据库 `operation_logs` 中 `backup.create`、`backup.delete` 两类操作，覆盖手动操作与计划任务操作，包含成功与失败；不新增主库档案记录表，不回填历史操作日志。
+
+### 18.2 数据模型
+
+主库新增三张表（迁移 `00006_backup_records.sql`）：
+
+- `backup_runs`：`task_id`、`task_name`、`status`（`running`/`success`/`partial_failed`/`failed`）、`started_at`、`finished_at`、`error_message`、`created_at`。
+- `backup_run_archives`：`run_id`、`archive_id`、`archive_name`、`position`、`status`（`pending`/`success`/`failed`/`skipped`）、`error_message`。
+- `backup_run_archive_records`：`run_id`、`archive_id`、`operation_log_id`、`action`（`backup_create`/`backup_delete`）、`status`、`trigger_type`、`version_no`、`versions_json`、`operator_id`、`operator_name`、`detail_json`、`error_message`、`created_at`。
+
+### 18.3 任务执行记录与关联快照
+
+- 调度器触发任务时创建 `backup_runs`（`running`）并为每个关联档案库创建 `backup_run_archives`（`pending`）。
+- 每个档案库执行计划备份与保留清理时传入 `TaskID`、`TaskName`、`TaskRunID`，写入 `backup.create`/`backup.delete` 操作日志 `detail`；捕获本次新增的操作日志并快照到 `backup_run_archive_records`。
+- 档案库不存在或忙碌时标记为 `skipped`；备份或清理失败标记为 `failed` 并记录错误。
+- 执行结束后汇总状态：全部成功 `success`；部分成功 `partial_failed`；全部失败/跳过或无关联档案库 `failed`。
+- 服务启动时将遗留的 `running` 执行记录及 `pending` 关联档案库标记为 `failed`，错误信息“服务异常中断”。
+- 任务或档案库删除后，主库执行记录及快照保留。
+
+### 18.4 档案库备份记录
+
+- 操作日志 `detail` 补充 `trigger_type`（`manual`/`scheduled`）及计划任务元数据（`task_id`、`task_name`、`task_run_id`）；旧日志按 `operator_id == 0` 推断计划任务。
+- 批量删除版本按一次删除操作记录一条，`versions` 保存删除的版本列表。
+- 档案库详情抽屉新增“备份记录”页签展示筛选后的备份创建/删除记录；“操作历史”页签保留现有全部操作历史。
+
+### 18.5 接口
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/api/v1/backup-runs` | 登录用户 | 任务执行记录分页列表，支持 `query`、`status` |
+| GET | `/api/v1/backup-runs/:id` | 登录用户 | 执行记录详情，含按档案库分组的备份记录快照 |
+| GET | `/api/v1/archives/:id/backup-records` | 登录用户 | 档案库备份创建/删除记录分页列表（复用操作日志） |
+
+新增错误码：`BACKUP_RUN_NOT_FOUND`（404）。
+
+### 18.6 自动清理
+
+- 使用系统设置 `retention_days`（默认 365 天），服务启动时、之后每小时、修改保存天数后立即执行。
+- 主库删除早于截止时间的 `backup_runs` 及其 `backup_run_archives`、`backup_run_archive_records`。
+- 各档案库备份数据库删除早于截止时间的 `backup.create`/`backup.delete` 操作日志，保留 `archive.create`/`archive.update` 等其他日志，不删除备份版本与文件。
+- 删除档案库及备份数据时，该档案库本地操作历史随备份目录移除；已保存的独立备份记录快照仍保留。
+
+### 18.7 前端
+
+- `/runs` 独立备份记录页面：任务名称搜索、状态筛选、分页、运行中自动轮询；详情抽屉按关联档案库分组展示执行状态与备份记录快照。
+- 档案库详情抽屉新增“备份记录”页签，展示创建/删除备份记录及触发方式、版本、操作人、结果/错误信息。

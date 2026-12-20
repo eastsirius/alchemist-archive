@@ -42,6 +42,7 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		authed.GET("/archives", h.listArchives)
 		authed.GET("/archives/:id", h.getArchive)
 		authed.GET("/archives/:id/operations", h.listArchiveOperations)
+		authed.GET("/archives/:id/backup-records", h.listArchiveBackupRecords)
 		authed.GET("/archives/:id/versions", h.listArchiveVersions)
 		authed.GET("/archives/:id/versions/:version", h.getArchiveVersion)
 		authed.GET("/archives/:id/versions/:version/files", h.listArchiveVersionFiles)
@@ -50,6 +51,7 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		authed.GET("/backup-tasks", h.listBackupTasks)
 		authed.GET("/backup-tasks/:id", h.getBackupTask)
 		authed.GET("/backup-runs", h.listBackupRuns)
+		authed.GET("/backup-runs/:id", h.getBackupRun)
 
 		admin := authed.Group("/admin")
 		admin.Use(h.requireAdmin())

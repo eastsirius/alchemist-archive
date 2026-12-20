@@ -51,5 +51,6 @@ func (s *Service) UpdateSettings(ctx context.Context, actorID int64, in Settings
 	if err := s.store.SetSettings(ctx, values, actorID); err != nil {
 		return Settings{}, err
 	}
+	s.wakeRecordCleaner()
 	return in, nil
 }

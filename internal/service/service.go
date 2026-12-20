@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"gitee.com/eastsirius/alchemist-archive/internal/config"
 	"gitee.com/eastsirius/alchemist-archive/internal/store"
@@ -18,6 +19,7 @@ type Service struct {
 	cfg     config.Config
 	backups *BackupManager
 	tasks   *TaskScheduler
+	cleaner *backupRecordCleaner
 	log     *slog.Logger
 }
 
@@ -30,10 +32,15 @@ func New(st *store.Store, cfg config.Config, log *slog.Logger) (*Service, error)
 		return nil, err
 	}
 	s := &Service{store: st, cfg: cfg, log: log}
+	if err := st.MarkRunningBackupRunsFailed(context.Background(), time.Now().UTC(), "服务异常中断"); err != nil {
+		log.Warn("恢复中断的备份执行记录失败", "error", err)
+	}
 	s.backups = newBackupManager(st, cfg.BackupRoot)
 	s.backups.Recover(context.Background())
 	s.tasks = newTaskScheduler(s)
 	s.tasks.Start()
+	s.cleaner = newBackupRecordCleaner(s)
+	s.cleaner.Start()
 	return s, nil
 }
 
@@ -65,10 +72,19 @@ func (s *Service) wakeTaskScheduler() {
 	}
 }
 
+func (s *Service) wakeRecordCleaner() {
+	if s.cleaner != nil {
+		s.cleaner.Wake()
+	}
+}
+
 // Close 停止调度器、释放后台备份任务等资源。
 func (s *Service) Close() {
 	if s.tasks != nil {
 		s.tasks.Close()
+	}
+	if s.cleaner != nil {
+		s.cleaner.Close()
 	}
 	if s.backups != nil {
 		s.backups.Close()

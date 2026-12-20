@@ -643,6 +643,96 @@ func (r *Repo) ListOperations(page, pageSize int) ([]OperationLog, int64, error)
 	return logs, total, rows.Err()
 }
 
+func scanOperationLogs(rows *sql.Rows) ([]OperationLog, error) {
+	defer rows.Close()
+	logs := make([]OperationLog, 0)
+	for rows.Next() {
+		var l OperationLog
+		var version sql.NullInt64
+		var createdNS int64
+		var detail string
+		if err := rows.Scan(
+			&l.ID, &l.OpType, &version, &l.Status, &l.OperatorID, &l.OperatorName,
+			&detail, &l.ErrorMessage, &createdNS,
+		); err != nil {
+			return nil, err
+		}
+		if version.Valid {
+			v := version.Int64
+			l.VersionNo = &v
+		}
+		if detail == "" {
+			detail = "{}"
+		}
+		l.Detail = json.RawMessage(detail)
+		l.CreatedAt = time.Unix(0, createdNS).UTC()
+		logs = append(logs, l)
+	}
+	return logs, rows.Err()
+}
+
+// ListBackupOperations 倒序分页查询备份创建与删除操作日志。
+func (r *Repo) ListBackupOperations(page, pageSize int) ([]OperationLog, int64, error) {
+	var total int64
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM operation_logs WHERE op_type IN (?, ?)`,
+		OpBackupCreate, OpBackupDelete).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	offset := (page - 1) * pageSize
+	rows, err := r.db.Query(`
+		SELECT id, op_type, version_no, status, operator_id, operator_name,
+		       detail, error_message, created_at_ns
+		FROM operation_logs
+		WHERE op_type IN (?, ?)
+		ORDER BY id DESC LIMIT ? OFFSET ?`,
+		OpBackupCreate, OpBackupDelete, pageSize, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	logs, err := scanOperationLogs(rows)
+	return logs, total, err
+}
+
+// MaxOperationLogID 返回当前最大操作日志 ID，无日志时返回 0。
+func (r *Repo) MaxOperationLogID() (int64, error) {
+	var id int64
+	if err := r.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM operation_logs`).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// OperationLogsAfterID 查询指定 ID 之后的操作日志，可按操作类型过滤。
+func (r *Repo) OperationLogsAfterID(afterID int64, opTypes ...string) ([]OperationLog, error) {
+	query := `SELECT id, op_type, version_no, status, operator_id, operator_name,
+	                 detail, error_message, created_at_ns
+	          FROM operation_logs WHERE id > ?`
+	args := []any{afterID}
+	if len(opTypes) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(opTypes)), ",")
+		query += ` AND op_type IN (` + placeholders + `)`
+		for _, opType := range opTypes {
+			args = append(args, opType)
+		}
+	}
+	query += ` ORDER BY id ASC`
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanOperationLogs(rows)
+}
+
+// DeleteBackupOperationLogsBefore 删除截止时间之前的备份创建/删除操作日志。
+func (r *Repo) DeleteBackupOperationLogsBefore(cutoff time.Time) (int64, error) {
+	res, err := r.db.Exec(`DELETE FROM operation_logs WHERE op_type IN (?, ?) AND created_at_ns < ?`,
+		OpBackupCreate, OpBackupDelete, cutoff.UTC().UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (r *Repo) queryChanges(query string, args ...any) ([]FileChange, error) {
 	rows, err := r.db.Query(query, args...)
 	if err != nil {

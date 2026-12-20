@@ -1,6 +1,6 @@
 services:
   alchemist-archive:
-    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-3}"
+    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-4}"
     container_name: alchemist-archive
     restart: unless-stopped
     environment:

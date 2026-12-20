@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: 炼金术师的档案室 API
-  version: 0.1.0-3
+  version: 0.1.0-4
   description: |
     API 文档。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
     `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
-    档案库管理、备份任务（备份计划与多阶段版本管理）已实现；备份记录当前仅提供占位查询接口。
+    档案库管理、备份任务（备份计划与多阶段版本管理）、备份记录（任务执行记录与档案库备份记录）已实现。
 servers:
   - url: /api/v1
     description: 根路径
@@ -19,6 +19,7 @@ tags:
   - name: 系统设置
   - name: 档案库
   - name: 备份任务
+  - name: 备份记录
   - name: 业务占位
 
 security:
@@ -489,6 +490,37 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /archives/{id}/backup-records:
+    get:
+      tags: [备份记录]
+      summary: 档案库备份记录（复用备份创建/删除操作历史）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 档案库备份记录分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBackupRecordList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /archives/{id}/versions:
     get:
       tags: [档案库]
@@ -794,17 +826,59 @@ paths:
 
   /backup-runs:
     get:
-      tags: [业务占位]
-      summary: 备份记录占位列表
+      tags: [备份记录]
+      summary: 独立备份记录（任务执行记录）分页列表
+      parameters:
+        - in: query
+          name: query
+          schema:
+            type: string
+          description: 任务名称关键字
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [running, success, partial_failed, failed]
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
-          description: 空列表
+          description: 独立备份记录分页列表
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmptyList'
+                $ref: '#/components/schemas/BackupRunList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /backup-runs/{id}:
+    get:
+      tags: [备份记录]
+      summary: 独立备份记录详情（含关联档案库备份记录快照）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 独立备份记录详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupRunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -910,7 +984,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.1.0-3
+          example: 0.1.0-4
         mode:
           type: string
           enum: [standalone, fnos]
@@ -1203,6 +1277,194 @@ components:
           items:
             $ref: '#/components/schemas/BackupTaskStageInput'
           description: 缺省时默认创建一个 30 天、间隔为 0 的第一阶段
+
+    BackupRun:
+      type: object
+      required: [id, task_id, task_name, status, started_at, finished_at, archive_count, record_count, error_message]
+      properties:
+        id:
+          type: integer
+          format: int64
+        task_id:
+          type: integer
+          format: int64
+        task_name:
+          type: string
+        status:
+          type: string
+          enum: [running, success, partial_failed, failed]
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        archive_count:
+          type: integer
+          format: int64
+        record_count:
+          type: integer
+          format: int64
+        error_message:
+          type: string
+
+    BackupRunList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupRun'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    BackupRunRecord:
+      type: object
+      required: [id, operation_log_id, archive_id, action, status, trigger_type, version_no, versions, operator_id, operator_name, detail, error_message, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        operation_log_id:
+          type: integer
+          format: int64
+        archive_id:
+          type: integer
+          format: int64
+        action:
+          type: string
+          enum: [backup_create, backup_delete]
+        status:
+          type: string
+          enum: [success, failed]
+        trigger_type:
+          type: string
+          enum: [manual, scheduled]
+        version_no:
+          type: integer
+          format: int64
+          nullable: true
+        versions:
+          type: array
+          items:
+            type: integer
+            format: int64
+        operator_id:
+          type: integer
+          format: int64
+        operator_name:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    BackupRunArchive:
+      type: object
+      required: [id, archive_id, archive_name, status, error_message, records]
+      properties:
+        id:
+          type: integer
+          format: int64
+        archive_id:
+          type: integer
+          format: int64
+        archive_name:
+          type: string
+        status:
+          type: string
+          enum: [pending, success, failed, skipped]
+        error_message:
+          type: string
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupRunRecord'
+
+    BackupRunDetail:
+      allOf:
+        - $ref: '#/components/schemas/BackupRun'
+        - type: object
+          required: [archives]
+          properties:
+            archives:
+              type: array
+              items:
+                $ref: '#/components/schemas/BackupRunArchive'
+
+    ArchiveBackupRecord:
+      type: object
+      required: [id, action, status, trigger_type, version_no, versions, operator_id, operator_name, detail, error_message, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        action:
+          type: string
+          enum: [backup_create, backup_delete]
+        status:
+          type: string
+          enum: [success, failed]
+        trigger_type:
+          type: string
+          enum: [manual, scheduled]
+        version_no:
+          type: integer
+          format: int64
+          nullable: true
+        versions:
+          type: array
+          items:
+            type: integer
+            format: int64
+        task_id:
+          type: integer
+          format: int64
+        task_name:
+          type: string
+        task_run_id:
+          type: integer
+          format: int64
+        operator_id:
+          type: integer
+          format: int64
+        operator_name:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ArchiveBackupRecordList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveBackupRecord'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
 
     EmptyList:
       type: object

@@ -44,6 +44,7 @@
 | 404 | `ARCHIVE_VERSION_NOT_FOUND` | `errors.archive_version_not_found` | 备份版本不存在 |
 | 404 | `ARCHIVE_FILE_NOT_FOUND` | `errors.archive_file_not_found` | 备份中不存在该文件或目录 |
 | 404 | `BACKUP_TASK_NOT_FOUND` | `errors.backup_task_not_found` | 备份任务不存在 |
+| 404 | `BACKUP_RUN_NOT_FOUND` | `errors.backup_run_not_found` | 备份执行记录不存在 |
 | 409 | `USERNAME_EXISTS` | `errors.username_exists` | 用户名已被占用 |
 | 409 | `SETUP_REQUIRED` | `errors.setup_required` | 应用尚未初始化 |
 | 409 | `SETUP_COMPLETED` | `errors.setup_completed` | 应用已完成初始化 |
@@ -64,6 +65,7 @@
 
 - 普通用户调用管理员接口或档案库写接口，统一返回 `403 NOT_ADMIN`。
 - 管理员调用尚未实现的 `POST /api/v1/backup-tasks/{id}/run`，返回 `501 NOT_IMPLEMENTED`。
+- 备份记录接口（`/backup-runs*` 与 `/archives/{id}/backup-records`）所有登录用户只读可用。
 - 同一档案库同一时间只能属于一个启用状态的备份任务；停用任务允许暂时与其他任务共享档案库。
 - 飞牛模式认证失败返回 401；用户被禁用返回 403 `DISABLED`。
 - 普通部署写操作缺少或错误的 CSRF 令牌返回 403 `CSRF`。

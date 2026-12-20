@@ -192,3 +192,67 @@ export interface BackupTask {
   created_at: string
   updated_at: string
 }
+
+export type BackupRunStatus = 'running' | 'success' | 'partial_failed' | 'failed'
+
+export type BackupRunArchiveStatus = 'pending' | 'success' | 'failed' | 'skipped'
+
+export type BackupRecordAction = 'backup_create' | 'backup_delete'
+
+export interface BackupRun {
+  id: number
+  task_id: number
+  task_name: string
+  status: BackupRunStatus
+  started_at: string
+  finished_at: string | null
+  archive_count: number
+  record_count: number
+  error_message: string
+}
+
+export interface BackupRunRecord {
+  id: number
+  operation_log_id: number
+  archive_id: number
+  action: BackupRecordAction
+  status: 'success' | 'failed'
+  trigger_type: 'manual' | 'scheduled'
+  version_no: number | null
+  versions: number[]
+  operator_id: number
+  operator_name: string
+  detail: Record<string, unknown>
+  error_message: string
+  created_at: string
+}
+
+export interface BackupRunArchive {
+  id: number
+  archive_id: number
+  archive_name: string
+  status: BackupRunArchiveStatus
+  error_message: string
+  records: BackupRunRecord[]
+}
+
+export interface BackupRunDetail extends BackupRun {
+  archives: BackupRunArchive[]
+}
+
+export interface ArchiveBackupRecord {
+  id: number
+  action: BackupRecordAction
+  status: 'success' | 'failed'
+  trigger_type: 'manual' | 'scheduled'
+  version_no: number | null
+  versions: number[]
+  task_id?: number
+  task_name?: string
+  task_run_id?: number
+  operator_id: number
+  operator_name: string
+  detail: Record<string, unknown>
+  error_message: string
+  created_at: string
+}

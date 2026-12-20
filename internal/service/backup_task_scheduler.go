@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -171,54 +174,176 @@ func (t *TaskScheduler) executeTask(ctx context.Context, taskID int64, taskName 
 	if err := t.svc.store.SetBackupTaskLastRun(ctx, task.ID, startedAt); err != nil && ctx.Err() == nil {
 		t.svc.log.Warn("更新备份任务最近执行时间失败", "task_id", taskID, "error", err)
 	}
-	archiveMap, err := t.svc.store.BackupTaskArchiveMap(ctx, []int64{task.ID})
+
+	recordCtx := context.Background()
+	run := &model.BackupRun{
+		TaskID:    task.ID,
+		TaskName:  task.Name,
+		Status:    model.BackupRunStatusRunning,
+		StartedAt: startedAt,
+		CreatedAt: startedAt,
+	}
+	runID := int64(0)
+	if err := t.svc.store.CreateBackupRun(recordCtx, run); err != nil {
+		t.svc.log.Warn("创建备份任务执行记录失败", "task_id", taskID, "error", err)
+	} else {
+		runID = run.ID
+	}
+
+	archiveMap, err := t.svc.store.BackupTaskArchiveMap(recordCtx, []int64{task.ID})
 	if err != nil {
-		if ctx.Err() == nil {
-			t.svc.log.Warn("读取备份任务关联档案库失败", "task_id", taskID, "error", err)
+		t.svc.log.Warn("读取备份任务关联档案库失败", "task_id", taskID, "error", err)
+		if runID > 0 {
+			_ = t.svc.store.UpdateBackupRunCompletion(recordCtx, runID, model.BackupRunStatusFailed, "读取关联档案库失败", time.Now().UTC())
 		}
 		return
 	}
-	stageMap, err := t.svc.store.BackupTaskStagesMap(ctx, []int64{task.ID})
+	stageMap, err := t.svc.store.BackupTaskStagesMap(recordCtx, []int64{task.ID})
 	if err != nil {
-		if ctx.Err() == nil {
-			t.svc.log.Warn("读取备份任务阶段失败", "task_id", taskID, "error", err)
+		t.svc.log.Warn("读取备份任务阶段失败", "task_id", taskID, "error", err)
+		if runID > 0 {
+			_ = t.svc.store.UpdateBackupRunCompletion(recordCtx, runID, model.BackupRunStatusFailed, "读取保留阶段失败", time.Now().UTC())
 		}
 		return
 	}
 	archiveIDs := archiveMap[task.ID]
 	stages := stageMap[task.ID]
 	if len(archiveIDs) == 0 {
+		if runID > 0 {
+			_ = t.svc.store.UpdateBackupRunCompletion(recordCtx, runID, model.BackupRunStatusFailed, "未关联档案库", time.Now().UTC())
+		}
 		return
 	}
 
-	for _, archiveID := range archiveIDs {
+	archivesMap, err := t.svc.store.ArchivesByIDs(recordCtx, archiveIDs)
+	if err != nil {
+		t.svc.log.Warn("读取备份任务关联档案库详情失败", "task_id", taskID, "error", err)
+		archivesMap = map[int64]model.Archive{}
+	}
+	rows := make([]model.BackupRunArchive, 0, len(archiveIDs))
+	for i, archiveID := range archiveIDs {
+		name := fmt.Sprintf("#%d", archiveID)
+		if archive, ok := archivesMap[archiveID]; ok {
+			name = archive.Name
+		}
+		rows = append(rows, model.BackupRunArchive{
+			RunID:       runID,
+			ArchiveID:   archiveID,
+			ArchiveName: name,
+			Position:    i + 1,
+			Status:      model.BackupRunArchiveStatusPending,
+		})
+	}
+	if runID > 0 {
+		if err := t.svc.store.CreateBackupRunArchives(recordCtx, rows); err != nil {
+			t.svc.log.Warn("创建执行记录关联档案库失败", "run_id", runID, "error", err)
+		}
+	}
+
+	successCount := 0
+	for i := range rows {
+		row := &rows[i]
+		status := model.BackupRunArchiveStatusSuccess
+		messages := make([]string, 0)
+
 		if ctx.Err() != nil {
-			return
+			status = model.BackupRunArchiveStatusFailed
+			messages = append(messages, "服务已停止")
+		} else {
+			archive, ok := archivesMap[row.ArchiveID]
+			if !ok {
+				status = model.BackupRunArchiveStatusSkipped
+				messages = append(messages, "档案库不存在")
+			} else {
+				meta := scheduledOpMeta{
+					TaskID:    task.ID,
+					TaskName:  task.Name,
+					TaskRunID: runID,
+				}
+				baseline := t.svc.maxOperationLogID(archive.ID)
+				backupErr := t.svc.backups.RunScheduled(ctx, &archive, meta)
+				if runID > 0 {
+					if records, err := t.svc.captureArchiveOperationRecords(runID, archive.ID, baseline, backup.OpBackupCreate); err != nil {
+						t.svc.log.Warn("捕获档案库备份记录失败", "run_id", runID, "archive_id", archive.ID, "error", err)
+					} else if len(records) > 0 {
+						if err := t.svc.store.CreateBackupRunArchiveRecords(recordCtx, records); err != nil {
+							t.svc.log.Warn("保存档案库备份记录快照失败", "run_id", runID, "archive_id", archive.ID, "error", err)
+						}
+					}
+				}
+				if backupErr != nil {
+					t.svc.log.Warn("备份任务执行档案库备份失败",
+						"task_id", taskID, "task_name", task.Name, "archive_id", archive.ID, "error", backupErr)
+					if errors.Is(backupErr, apperr.BackupInProgress) || errors.Is(backupErr, apperr.ArchiveBusy) {
+						status = model.BackupRunArchiveStatusSkipped
+						messages = append(messages, "档案库忙碌: "+backupErr.Error())
+					} else {
+						status = model.BackupRunArchiveStatusFailed
+						messages = append(messages, "备份失败: "+backupErr.Error())
+					}
+				}
+
+				if status != model.BackupRunArchiveStatusSkipped {
+					if ctx.Err() != nil {
+						status = model.BackupRunArchiveStatusFailed
+						messages = append(messages, "服务已停止")
+					} else if latestArchive, err := t.svc.store.ArchiveByID(ctx, archive.ID); err != nil {
+						status = model.BackupRunArchiveStatusFailed
+						messages = append(messages, "读取档案库失败: "+err.Error())
+					} else {
+						cleanupBaseline := t.svc.maxOperationLogID(archive.ID)
+						cleanupErr := t.svc.cleanupScheduledVersions(ctx, latestArchive, stages, meta)
+						if runID > 0 {
+							if records, err := t.svc.captureArchiveOperationRecords(runID, archive.ID, cleanupBaseline, backup.OpBackupDelete); err != nil {
+								t.svc.log.Warn("捕获档案库删除记录失败", "run_id", runID, "archive_id", archive.ID, "error", err)
+							} else if len(records) > 0 {
+								if err := t.svc.store.CreateBackupRunArchiveRecords(recordCtx, records); err != nil {
+									t.svc.log.Warn("保存档案库删除记录快照失败", "run_id", runID, "archive_id", archive.ID, "error", err)
+								}
+							}
+						}
+						if cleanupErr != nil {
+							t.svc.log.Warn("备份任务执行版本保留清理失败",
+								"task_id", taskID, "task_name", task.Name, "archive_id", archive.ID, "error", cleanupErr)
+							status = model.BackupRunArchiveStatusFailed
+							messages = append(messages, "版本清理失败: "+cleanupErr.Error())
+						}
+					}
+				}
+			}
 		}
-		archive, err := t.svc.store.ArchiveByID(ctx, archiveID)
-		if err != nil {
-			t.svc.log.Warn("备份任务关联的档案库不存在，跳过", "task_id", taskID, "archive_id", archiveID, "error", err)
-			continue
+
+		if status == model.BackupRunArchiveStatusSuccess {
+			successCount++
 		}
-		if err := t.svc.backups.RunScheduled(ctx, archive, task.Name); err != nil {
-			t.svc.log.Warn("备份任务执行档案库备份失败",
-				"task_id", taskID, "task_name", task.Name, "archive_id", archiveID, "error", err)
+		if row.ID > 0 {
+			if err := t.svc.store.UpdateBackupRunArchiveResult(recordCtx, row.ID, status, truncateMessage(strings.Join(messages, "；"), 1000)); err != nil {
+				t.svc.log.Warn("更新执行记录关联档案库失败", "run_id", runID, "archive_row_id", row.ID, "error", err)
+			}
 		}
-		if ctx.Err() != nil {
-			return
+	}
+
+	if runID > 0 {
+		runStatus := model.BackupRunStatusFailed
+		if successCount == len(rows) {
+			runStatus = model.BackupRunStatusSuccess
+		} else if successCount > 0 {
+			runStatus = model.BackupRunStatusPartialFailed
 		}
-		latestArchive, err := t.svc.store.ArchiveByID(ctx, archiveID)
-		if err != nil {
-			continue
-		}
-		if err := t.svc.cleanupScheduledVersions(ctx, latestArchive, stages, task.Name); err != nil {
-			t.svc.log.Warn("备份任务执行版本保留清理失败",
-				"task_id", taskID, "task_name", task.Name, "archive_id", archiveID, "error", err)
+		if err := t.svc.store.UpdateBackupRunCompletion(recordCtx, runID, runStatus, "", time.Now().UTC()); err != nil {
+			t.svc.log.Warn("更新备份任务执行记录完成状态失败", "run_id", runID, "error", err)
 		}
 	}
 }
 
-func (s *Service) cleanupScheduledVersions(ctx context.Context, archive *model.Archive, stages []model.BackupTaskStage, operatorName string) error {
+func truncateMessage(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	return value[:max]
+}
+
+func (s *Service) cleanupScheduledVersions(ctx context.Context, archive *model.Archive, stages []model.BackupTaskStage, meta scheduledOpMeta) error {
 	if len(stages) == 0 {
 		return nil
 	}
@@ -269,5 +394,5 @@ func (s *Service) cleanupScheduledVersions(ctx context.Context, archive *model.A
 		}
 		return nil
 	}
-	return s.backups.DeleteScheduled(ctx, archive, candidates, operatorName, validate)
+	return s.backups.DeleteScheduled(ctx, archive, candidates, meta, validate)
 }

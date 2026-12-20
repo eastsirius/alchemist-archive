@@ -43,5 +43,6 @@
   {"id": "errors.backup_task_archive_conflict", "other": "档案库已被其他启用中的备份任务关联"},
   {"id": "errors.backup_task_archive_required", "other": "备份任务至少需要关联一个档案库"},
   {"id": "errors.backup_task_schedule_invalid", "other": "备份触发配置不合法"},
-  {"id": "errors.backup_task_stage_invalid", "other": "备份阶段配置不合法"}
+  {"id": "errors.backup_task_stage_invalid", "other": "备份阶段配置不合法"},
+  {"id": "errors.backup_run_not_found", "other": "备份执行记录不存在"}
 ]
