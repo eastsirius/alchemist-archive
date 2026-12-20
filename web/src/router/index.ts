@@ -24,9 +24,18 @@ const routes: RouteRecordRaw[] = [
       { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue') },
       { path: 'archives', name: 'archives', component: () => import('@/views/ArchivesView.vue') },
       {
+        path: 'archives/:id',
+        name: 'archive-detail',
+        component: () => import('@/views/ArchiveDetailView.vue'),
+      },
+      {
+        path: 'archives/:id/preview',
+        name: 'archive-preview',
+        component: () => import('@/views/ArchivePreviewView.vue'),
+      },
+      {
         path: 'archives/:id/versions',
-        name: 'archive-versions',
-        component: () => import('@/views/ArchiveVersionsView.vue'),
+        redirect: (to) => ({ name: 'archive-preview', params: to.params, query: to.query }),
       },
       { path: 'tasks', name: 'tasks', component: () => import('@/views/TasksView.vue') },
       { path: 'runs', name: 'runs', component: () => import('@/views/RunsView.vue') },

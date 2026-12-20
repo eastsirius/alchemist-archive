@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: 炼金术师的档案室 API
-  version: 0.1.0-4
+  version: 0.1.0-6
   description: |
     API 文档。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
     `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
-    档案库管理、备份任务（备份计划与多阶段版本管理）、备份记录（任务执行记录与档案库备份记录）已实现。
+    档案库、备份任务（备份计划与多阶段版本管理）、备份记录（任务执行记录与档案库备份记录）已实现。
 servers:
   - url: /api/v1
     description: 根路径
@@ -635,6 +635,84 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /archives/{id}/source/files:
+    get:
+      tags: [档案库]
+      summary: 浏览档案库源目录当前版本
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: path
+          schema:
+            type: string
+          description: 相对目录路径，缺省表示根目录
+      responses:
+        '200':
+          description: 源目录条目列表（仅目录与普通文件，跳过符号链接）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveSourceListing'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /archives/{id}/source/files/history:
+    get:
+      tags: [档案库]
+      summary: 源目录当前文件的备份版本变更历史
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: path
+          required: true
+          schema:
+            type: string
+          description: 源目录文件相对路径
+      responses:
+        '200':
+          description: 文件版本历史；无备份版本或未在备份中出现时返回空列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveFileHistory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /archives/{id}/source/download:
+    get:
+      tags: [档案库]
+      summary: 下载档案库源目录当前文件（二进制流，支持 Range）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - in: query
+          name: path
+          required: true
+          schema:
+            type: string
+          description: 源目录文件相对路径
+      responses:
+        '200':
+          description: 文件内容
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /archives/{id}/versions/{version}/download:
     get:
       tags: [档案库]
@@ -984,7 +1062,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.1.0-4
+          example: 0.1.0-6
         mode:
           type: string
           enum: [standalone, fnos]
@@ -1784,6 +1862,19 @@ components:
         version_no:
           type: integer
           format: int64
+        path:
+          type: string
+        parent_path:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveFileEntry'
+
+    ArchiveSourceListing:
+      type: object
+      required: [path, parent_path, items]
+      properties:
         path:
           type: string
         parent_path:

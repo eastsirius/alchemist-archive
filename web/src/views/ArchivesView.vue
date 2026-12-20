@@ -214,149 +214,6 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" :title="t('archives.detailTitle')" :size="isMobile ? '92%' : '600px'">
-      <template v-if="detail">
-        <el-descriptions :column="1" border>
-          <el-descriptions-item :label="t('archives.name')">{{ detail.name }}</el-descriptions-item>
-          <el-descriptions-item :label="t('archives.description')">
-            {{ detail.description || t('archives.noDescription') }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="t('archives.dataDir')">{{ detail.data_dir }}</el-descriptions-item>
-          <el-descriptions-item :label="t('archives.backupDir')">{{ detail.backup_dir }}</el-descriptions-item>
-          <el-descriptions-item :label="t('archives.latestVersion')">
-            <template v-if="detail.last_version > 0">
-              #{{ detail.last_version }} · {{ detail.latest_dir_name }}
-            </template>
-            <template v-else>{{ t('archives.latestVersionNone') }}</template>
-          </el-descriptions-item>
-          <el-descriptions-item :label="t('archives.backupStatus')">
-            <el-tag size="small" :type="statusType(detail)" effect="plain">{{ statusLabel(detail) }}</el-tag>
-            <span v-if="detail.last_backup_status === 'failed' && detail.last_backup_error" class="detail-error">
-              {{ detail.last_backup_error }}
-            </span>
-          </el-descriptions-item>
-          <el-descriptions-item :label="t('archives.lastBackupAt')">
-            {{ formatTime(detail.last_backup_at) }}
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <template v-if="detail.stats">
-          <h3 class="detail-section-title">{{ t('archives.statsTitle') }}</h3>
-          <el-descriptions :column="2" border>
-            <el-descriptions-item :label="t('archives.fileCount')">{{ detail.stats.total_files }}</el-descriptions-item>
-            <el-descriptions-item :label="t('archives.totalSize')">
-              {{ formatSize(detail.stats.total_size) }}
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('archives.added')">{{ detail.stats.added_count }}</el-descriptions-item>
-            <el-descriptions-item :label="t('archives.modified')">{{ detail.stats.modified_count }}</el-descriptions-item>
-            <el-descriptions-item :label="t('archives.deleted')">{{ detail.stats.deleted_count }}</el-descriptions-item>
-            <el-descriptions-item :label="t('archives.renamed')">{{ detail.stats.renamed_count }}</el-descriptions-item>
-            <el-descriptions-item :label="t('archives.permissionChanged')">
-              {{ detail.stats.permission_changed_count }}
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('archives.unchanged')">
-              {{ detail.stats.unchanged_count }}
-            </el-descriptions-item>
-          </el-descriptions>
-        </template>
-
-        <el-tabs v-model="detailTab" class="detail-tabs">
-          <el-tab-pane :label="t('archiveBackupRecords.recordsTab')" name="backup-records">
-            <div class="detail-ops-header">
-              <span />
-              <el-button size="small" :icon="Refresh" @click="loadBackupRecords()">
-                {{ t('archiveBackupRecords.refresh') }}
-              </el-button>
-            </div>
-            <el-table v-loading="recordsLoading" :data="backupRecords" size="small" stripe>
-              <el-table-column :label="t('archiveBackupRecords.time')" width="150">
-                <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.action')" width="100">
-                <template #default="{ row }">{{ backupRecordActionLabel(row.action) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.triggerType')" width="100">
-                <template #default="{ row }">{{ backupRecordTriggerLabel(row.trigger_type) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.status')" width="80">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="row.status === 'success' ? 'success' : 'danger'" effect="plain">
-                    {{ row.status === 'success' ? t('archives.opSuccess') : t('archives.opFailed') }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.version')" width="90">
-                <template #default="{ row }">{{ backupRecordVersion(row) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.operator')" width="100">
-                <template #default="{ row }">{{ row.operator_name || '—' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archiveBackupRecords.result')" min-width="150">
-                <template #default="{ row }">
-                  <span v-if="row.error_message" class="detail-error">{{ row.error_message }}</span>
-                  <span v-else>{{ opSummary(row) }}</span>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-if="!recordsLoading && !backupRecords.length" :description="t('archiveBackupRecords.noRecords')" />
-            <div class="pagination-row">
-              <el-pagination
-                v-model:current-page="recordsPage"
-                :page-size="recordsPageSize"
-                :total="recordsTotal"
-                layout="total, prev, pager, next"
-                small
-                @current-change="loadBackupRecords()"
-              />
-            </div>
-          </el-tab-pane>
-          <el-tab-pane :label="t('archiveBackupRecords.historyTab')" name="operations">
-            <div class="detail-ops-header">
-              <h3 class="detail-section-title">{{ t('archives.operations') }}</h3>
-              <el-button size="small" :icon="Refresh" @click="refreshDetail()">{{ t('archives.refreshDetail') }}</el-button>
-            </div>
-            <el-table v-loading="opsLoading" :data="operations" size="small" stripe>
-              <el-table-column :label="t('archives.time')" width="150">
-                <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archives.operations')" min-width="110">
-                <template #default="{ row }">{{ opLabel(row.op_type) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archives.result')" width="90">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="row.status === 'success' ? 'success' : 'danger'" effect="plain">
-                    {{ row.status === 'success' ? t('archives.opSuccess') : t('archives.opFailed') }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('archives.version')" width="70">
-                <template #default="{ row }">{{ row.version_no ? `#${row.version_no}` : '—' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archives.operator')" width="100">
-                <template #default="{ row }">{{ row.operator_name || '—' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('archives.statsTitle')" min-width="160">
-                <template #default="{ row }">
-                  <span v-if="row.error_message" class="detail-error">{{ row.error_message }}</span>
-                  <span v-else>{{ opSummary(row) }}</span>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-if="!opsLoading && !operations.length" :description="t('archives.noOperations')" />
-            <div class="pagination-row">
-              <el-pagination
-                v-model:current-page="opsPage"
-                :page-size="opsPageSize"
-                :total="opsTotal"
-                layout="total, prev, pager, next"
-                small
-                @current-change="loadOperations()"
-              />
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </template>
-    </el-drawer>
   </section>
 </template>
 
@@ -371,7 +228,7 @@ import { archiveApi } from '@/api'
 import DirectoryPickerDialog from '@/components/DirectoryPickerDialog.vue'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import type { Archive, ArchiveBackupRecord, ArchiveOperation } from '@/types'
+import type { Archive } from '@/types'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -454,10 +311,7 @@ async function load(silent = false) {
 }
 
 function syncPolling() {
-  const anyRunning =
-    archives.value.some((item) => item.backing_up || item.deleting_versions) ||
-    !!detail.value?.backing_up ||
-    !!detail.value?.deleting_versions
+  const anyRunning = archives.value.some((item) => item.backing_up || item.deleting_versions)
   if (anyRunning && !pollTimer) {
     pollTimer = window.setInterval(pollTick, 1000)
   } else if (!anyRunning && pollTimer) {
@@ -473,11 +327,6 @@ async function pollTick() {
   polling = true
   try {
     await load(true)
-    if (detailVisible.value && detail.value) {
-      await refreshDetail(true)
-      await loadOperations(true)
-      await loadBackupRecords(true)
-    }
   } finally {
     polling = false
   }
@@ -643,9 +492,6 @@ async function submitForm() {
     }
     formVisible.value = false
     await load()
-    if (detailVisible.value && detail.value) {
-      await refreshDetail(true)
-    }
   } catch (err) {
     ElMessage.error(errorMessage(err))
   } finally {
@@ -700,10 +546,6 @@ async function confirmDelete() {
     await archiveApi.deleteArchive(target.id, deleteMode.value === 'delete')
     ElMessage.success(t('archives.deleteSuccess'))
     deleteVisible.value = false
-    if (detail.value?.id === target.id) {
-      detailVisible.value = false
-      detail.value = null
-    }
     tracking.delete(target.id)
     await load()
   } catch (err) {
@@ -713,163 +555,12 @@ async function confirmDelete() {
   }
 }
 
-const detailVisible = ref(false)
-const detail = ref<Archive | null>(null)
-const detailTab = ref<'backup-records' | 'operations'>('backup-records')
-const operations = ref<ArchiveOperation[]>([])
-const opsTotal = ref(0)
-const opsPage = ref(1)
-const opsPageSize = 10
-const opsLoading = ref(false)
-const backupRecords = ref<ArchiveBackupRecord[]>([])
-const recordsTotal = ref(0)
-const recordsPage = ref(1)
-const recordsPageSize = 10
-const recordsLoading = ref(false)
+function openDetail(row: Archive) {
+  router.push({ name: 'archive-detail', params: { id: row.id } })
+}
 
 function openVersions(row: Archive) {
-  router.push({ name: 'archive-versions', params: { id: row.id } })
-}
-
-async function openDetail(row: Archive) {
-  detail.value = row
-  detailVisible.value = true
-  detailTab.value = 'backup-records'
-  opsPage.value = 1
-  operations.value = []
-  opsTotal.value = 0
-  recordsPage.value = 1
-  backupRecords.value = []
-  recordsTotal.value = 0
-  await Promise.all([refreshDetail(), loadOperations(), loadBackupRecords()])
-}
-
-async function refreshDetail(silent = false) {
-  if (!detail.value) {
-    return
-  }
-  const id = detail.value.id
-  try {
-    const { data } = await archiveApi.getArchive(id)
-    if (detail.value?.id === id) {
-      detail.value = data
-      if (data.backing_up && !tracking.has(data.id)) {
-        tracking.set(data.id, data.name)
-      }
-      syncPolling()
-    }
-  } catch (err) {
-    if (!silent) {
-      ElMessage.error(errorMessage(err))
-    }
-  }
-}
-
-async function loadOperations(silent = false) {
-  if (!detail.value) {
-    return
-  }
-  if (!silent) {
-    opsLoading.value = true
-  }
-  try {
-    const { data } = await archiveApi.listOperations(detail.value.id, {
-      page: opsPage.value,
-      page_size: opsPageSize,
-    })
-    operations.value = data.items
-    opsTotal.value = data.total
-  } catch (err) {
-    if (!silent) {
-      ElMessage.error(errorMessage(err))
-    }
-  } finally {
-    if (!silent) {
-      opsLoading.value = false
-    }
-  }
-}
-
-async function loadBackupRecords(silent = false) {
-  if (!detail.value) {
-    return
-  }
-  if (!silent) {
-    recordsLoading.value = true
-  }
-  try {
-    const { data } = await archiveApi.listBackupRecords(detail.value.id, {
-      page: recordsPage.value,
-      page_size: recordsPageSize,
-    })
-    backupRecords.value = data.items
-    recordsTotal.value = data.total
-  } catch (err) {
-    if (!silent) {
-      ElMessage.error(errorMessage(err))
-    }
-  } finally {
-    if (!silent) {
-      recordsLoading.value = false
-    }
-  }
-}
-
-function backupRecordActionLabel(action: string): string {
-  if (action === 'backup_create') {
-    return t('archiveBackupRecords.actionCreate')
-  }
-  if (action === 'backup_delete') {
-    return t('archiveBackupRecords.actionDelete')
-  }
-  return action
-}
-
-function backupRecordTriggerLabel(trigger: string): string {
-  return trigger === 'scheduled' ? t('archiveBackupRecords.triggerScheduled') : t('archiveBackupRecords.triggerManual')
-}
-
-function backupRecordVersion(row: ArchiveBackupRecord): string {
-  if (row.versions && row.versions.length > 0) {
-    return row.versions.map((version) => `#${version}`).join('、')
-  }
-  if (row.version_no) {
-    return `#${row.version_no}`
-  }
-  return '—'
-}
-
-function opLabel(type: string): string {
-  switch (type) {
-    case 'archive.create':
-      return t('archives.opCreate')
-    case 'archive.update':
-      return t('archives.opUpdate')
-    case 'backup.create':
-      return t('archives.opBackup')
-    case 'backup.delete':
-      return t('archives.opDelete')
-    default:
-      return type
-  }
-}
-
-function opSummary(row: Pick<ArchiveOperation, 'detail'>): string {
-  const deleted = row.detail?.deleted_versions as number[] | undefined
-  if (deleted && deleted.length > 0) {
-    return deleted.map((v) => `#${v}`).join(', ')
-  }
-  const stats = row.detail?.stats as Record<string, number> | undefined
-  if (!stats) {
-    return '—'
-  }
-  return [
-    `${t('archives.added')} ${stats.added_count ?? 0}`,
-    `${t('archives.modified')} ${stats.modified_count ?? 0}`,
-    `${t('archives.deleted')} ${stats.deleted_count ?? 0}`,
-    `${t('archives.renamed')} ${stats.renamed_count ?? 0}`,
-    `${t('archives.permissionChanged')} ${stats.permission_changed_count ?? 0}`,
-  ].join(' · ')
+  router.push({ name: 'archive-preview', params: { id: row.id } })
 }
 </script>
 

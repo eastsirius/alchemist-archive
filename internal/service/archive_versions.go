@@ -376,26 +376,7 @@ func (s *Service) GetArchiveFileHistory(ctx context.Context, archiveID int64, ra
 		return events[i].ID > events[j].ID
 	})
 
-	items := make([]FileHistoryItem, 0, len(events))
-	for _, c := range events {
-		item := FileHistoryItem{
-			VersionNo:      c.VersionNo,
-			ChangeType:     c.ChangeType,
-			Path:           c.Path,
-			OldPath:        c.OldPath,
-			Size:           c.Size,
-			FileHash:       c.FileHash,
-			Mode:           c.Mode,
-			OldMode:        c.OldMode,
-			ContentVersion: c.ContentVersion,
-			Downloadable:   c.ChangeType != backup.ChangeDeleted,
-		}
-		if v, ok := versionMap[c.VersionNo]; ok {
-			item.DirName = v.DirName
-			item.VersionTime = v.StartedAt
-		}
-		items = append(items, item)
-	}
+	items := buildFileHistoryItems(events, versionMap)
 	return &FileHistoryView{Path: relPath, Items: items}, nil
 }
 

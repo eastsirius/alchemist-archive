@@ -5,6 +5,7 @@ import type {
   ArchiveFileHistory,
   ArchiveOperation,
   ArchiveBackupRecord,
+  ArchiveSourceListing,
   ArchiveVersion,
   BackupRun,
   BackupRunDetail,
@@ -199,6 +200,20 @@ export const archiveApi = {
     return api.get<ArchiveDirListing>(`/archives/${id}/versions/${versionNo}/files`, {
       params: filePath ? { path: filePath } : {},
     })
+  },
+  listSourceFiles(id: number, filePath = '') {
+    return api.get<ArchiveSourceListing>(`/archives/${id}/source/files`, {
+      params: filePath ? { path: filePath } : {},
+    })
+  },
+  getSourceFileHistory(id: number, filePath: string) {
+    return api.get<ArchiveFileHistory>(`/archives/${id}/source/files/history`, {
+      params: { path: filePath },
+    })
+  },
+  sourceDownloadUrl(id: number, filePath: string) {
+    const base = appBase()
+    return `${base}api/v1/archives/${id}/source/download?path=${encodeURIComponent(filePath)}`
   },
   getFileHistory(id: number, params: { path: string; version?: number }) {
     return api.get<ArchiveFileHistory>(`/archives/${id}/files/history`, { params })

@@ -136,6 +136,12 @@ export interface ArchiveDirListing {
   items: ArchiveFileEntry[]
 }
 
+export interface ArchiveSourceListing {
+  path: string
+  parent_path: string
+  items: ArchiveFileEntry[]
+}
+
 export type FileChangeType = 'added' | 'modified' | 'deleted' | 'renamed' | 'permission_changed'
 
 export interface ArchiveFileHistoryItem {
