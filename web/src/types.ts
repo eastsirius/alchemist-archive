@@ -30,9 +30,7 @@ export interface Me {
 }
 
 export interface Settings {
-  app_name: string
   retention_days: number
-  backup_root: string
 }
 
 export interface DirectoryEntry {
@@ -158,4 +156,39 @@ export interface ArchiveFileHistoryItem {
 export interface ArchiveFileHistory {
   path: string
   items: ArchiveFileHistoryItem[]
+}
+
+export type BackupTaskTriggerType = 'interval' | 'daily' | 'weekly' | 'monthly'
+
+export interface BackupTaskStage {
+  position: number
+  duration_days: number
+  interval_days: number
+}
+
+export interface BackupTaskArchiveRef {
+  id: number
+  name: string
+  data_dir: string
+}
+
+export interface BackupTask {
+  id: number
+  name: string
+  description: string
+  enabled: boolean
+  trigger_type: BackupTaskTriggerType
+  interval_minutes: number
+  start_at: string | null
+  time_of_day: string
+  weekdays: number[]
+  month_days: number[]
+  archives: BackupTaskArchiveRef[]
+  stages: BackupTaskStage[]
+  next_run_at: string | null
+  last_run_at: string | null
+  created_by: number
+  updated_by: number
+  created_at: string
+  updated_at: string
 }

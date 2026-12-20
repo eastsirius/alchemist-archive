@@ -37,5 +37,11 @@
   {"id": "errors.backup_failed", "other": "备份执行失败"},
   {"id": "errors.archive_version_not_found", "other": "备份版本不存在"},
   {"id": "errors.archive_file_not_found", "other": "备份中不存在该文件或目录"},
-  {"id": "errors.archive_backup_unavailable", "other": "档案库尚未产生备份版本"}
+  {"id": "errors.archive_backup_unavailable", "other": "档案库尚未产生备份版本"},
+  {"id": "errors.backup_task_not_found", "other": "备份任务不存在"},
+  {"id": "errors.backup_task_name_exists", "other": "备份任务名称已存在"},
+  {"id": "errors.backup_task_archive_conflict", "other": "档案库已被其他启用中的备份任务关联"},
+  {"id": "errors.backup_task_archive_required", "other": "备份任务至少需要关联一个档案库"},
+  {"id": "errors.backup_task_schedule_invalid", "other": "备份触发配置不合法"},
+  {"id": "errors.backup_task_stage_invalid", "other": "备份阶段配置不合法"}
 ]

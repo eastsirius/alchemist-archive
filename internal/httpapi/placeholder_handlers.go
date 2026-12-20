@@ -8,10 +8,6 @@ import (
 	"gitee.com/eastsirius/alchemist-archive/internal/apperr"
 )
 
-func (h *Handler) listBackupTasks(c *gin.Context) {
-	h.emptyList(c)
-}
-
 func (h *Handler) listBackupRuns(c *gin.Context) {
 	h.emptyList(c)
 }

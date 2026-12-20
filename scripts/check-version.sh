@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 校验 VERSION、manifest、package.json 的版本一致性。
 #
-# fnpack 只接受 x.y.z[-r]（r 为整数）。当前版本 0.1.0-1 直接兼容；
+# fnpack 只接受 x.y.z[-r]（r 为整数）。当前版本 0.1.0-3 直接兼容；
 # 若未来使用 1.2.3-alpha.4 形式，会在 manifest 中映射为 1.2.3-4。
 set -euo pipefail
 

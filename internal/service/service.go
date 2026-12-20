@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,16 +17,23 @@ type Service struct {
 	store   *store.Store
 	cfg     config.Config
 	backups *BackupManager
+	tasks   *TaskScheduler
+	log     *slog.Logger
 }
 
-// New 创建业务服务，初始化全局备份目录并执行档案库备份异常恢复。
-func New(st *store.Store, cfg config.Config) (*Service, error) {
+// New 创建业务服务，初始化全局备份目录、调度器并执行档案库备份异常恢复。
+func New(st *store.Store, cfg config.Config, log *slog.Logger) (*Service, error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	if err := ensureBackupRoot(cfg.BackupRoot); err != nil {
 		return nil, err
 	}
-	s := &Service{store: st, cfg: cfg}
+	s := &Service{store: st, cfg: cfg, log: log}
 	s.backups = newBackupManager(st, cfg.BackupRoot)
 	s.backups.Recover(context.Background())
+	s.tasks = newTaskScheduler(s)
+	s.tasks.Start()
 	return s, nil
 }
 
@@ -51,8 +59,17 @@ func (s *Service) archiveBackupDir(id int64) string {
 	return filepath.Join(s.cfg.BackupRoot, strconv.FormatInt(id, 10))
 }
 
-// Close 释放后台备份任务等资源。
+func (s *Service) wakeTaskScheduler() {
+	if s.tasks != nil {
+		s.tasks.Wake()
+	}
+}
+
+// Close 停止调度器、释放后台备份任务等资源。
 func (s *Service) Close() {
+	if s.tasks != nil {
+		s.tasks.Close()
+	}
 	if s.backups != nil {
 		s.backups.Close()
 	}

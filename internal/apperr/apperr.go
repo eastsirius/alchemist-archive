@@ -70,4 +70,11 @@ var (
 	ArchiveVersionNotFound   = New(http.StatusNotFound, "ARCHIVE_VERSION_NOT_FOUND", "errors.archive_version_not_found")
 	ArchiveFileNotFound      = New(http.StatusNotFound, "ARCHIVE_FILE_NOT_FOUND", "errors.archive_file_not_found")
 	ArchiveBackupUnavailable = New(http.StatusConflict, "ARCHIVE_BACKUP_UNAVAILABLE", "errors.archive_backup_unavailable")
+
+	BackupTaskNotFound        = New(http.StatusNotFound, "BACKUP_TASK_NOT_FOUND", "errors.backup_task_not_found")
+	BackupTaskNameExists      = New(http.StatusConflict, "BACKUP_TASK_NAME_EXISTS", "errors.backup_task_name_exists")
+	BackupTaskArchiveConflict = New(http.StatusConflict, "BACKUP_TASK_ARCHIVE_CONFLICT", "errors.backup_task_archive_conflict")
+	BackupTaskArchiveRequired = New(http.StatusBadRequest, "BACKUP_TASK_ARCHIVE_REQUIRED", "errors.backup_task_archive_required")
+	BackupTaskScheduleInvalid = New(http.StatusBadRequest, "BACKUP_TASK_SCHEDULE_INVALID", "errors.backup_task_schedule_invalid")
+	BackupTaskStageInvalid    = New(http.StatusBadRequest, "BACKUP_TASK_STAGE_INVALID", "errors.backup_task_stage_invalid")
 )

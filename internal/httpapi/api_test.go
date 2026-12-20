@@ -52,9 +52,7 @@ type userListResponse struct {
 }
 
 type settingsResponse struct {
-	AppName       string `json:"app_name"`
-	BackupRoot    string `json:"backup_root"`
-	RetentionDays int    `json:"retention_days"`
+	RetentionDays int `json:"retention_days"`
 }
 
 type emptyListResponse struct {
@@ -224,7 +222,7 @@ func TestStandaloneFlow(t *testing.T) {
 		t.Fatalf("管理员提交空档案库参数应 400 NAME_REQUIRED，实际 %d %s", resp.StatusCode, data)
 	}
 
-	resp, data = s.do(t, admin, http.MethodPost, "/api/v1/backup-tasks", map[string]any{}, nil, true)
+	resp, data = s.do(t, admin, http.MethodPost, "/api/v1/backup-tasks/1/run", map[string]any{}, nil, true)
 	if resp.StatusCode != http.StatusNotImplemented || errorCode(t, data) != "NOT_IMPLEMENTED" {
 		t.Fatalf("管理员调用占位写接口 = %d %s", resp.StatusCode, data)
 	}
@@ -234,8 +232,14 @@ func TestStandaloneFlow(t *testing.T) {
 		t.Fatalf("缺少 CSRF 应返回 403 CSRF，实际 %d %s", resp.StatusCode, data)
 	}
 
+	resp, data = s.do(t, admin, http.MethodGet, "/api/v1/admin/settings", nil, nil, false)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读取默认设置状态码 = %d, body=%s", resp.StatusCode, data)
+	}
+	if defaults := decode[settingsResponse](t, data); defaults.RetentionDays != 365 {
+		t.Fatalf("默认备份记录保存天数 = %d, want 365", defaults.RetentionDays)
+	}
 	resp, data = s.do(t, admin, http.MethodPut, "/api/v1/admin/settings", map[string]any{
-		"app_name":       "我的档案室",
 		"retention_days": 30,
 	}, nil, true)
 	if resp.StatusCode != http.StatusOK {
@@ -246,8 +250,14 @@ func TestStandaloneFlow(t *testing.T) {
 		t.Fatalf("读取设置状态码 = %d, body=%s", resp.StatusCode, data)
 	}
 	saved := decode[settingsResponse](t, data)
-	if saved.AppName != "我的档案室" || saved.RetentionDays != 30 || saved.BackupRoot != s.backupRoot {
+	if saved.RetentionDays != 30 {
 		t.Fatalf("保存后的设置 = %+v", saved)
+	}
+	resp, data = s.do(t, admin, http.MethodPut, "/api/v1/admin/settings", map[string]any{
+		"retention_days": 0,
+	}, nil, true)
+	if resp.StatusCode != http.StatusBadRequest || errorCode(t, data) != "INVALID_SETTING" {
+		t.Fatalf("非法保存天数应 400 INVALID_SETTING，实际 %d %s", resp.StatusCode, data)
 	}
 
 	aliceClient := newClient(t)

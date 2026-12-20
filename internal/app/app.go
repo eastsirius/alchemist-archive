@@ -44,7 +44,7 @@ func New(cfg config.Config, log *slog.Logger) (*App, error) {
 	st := store.New(db)
 	_ = st.DeleteExpiredSessions(context.Background(), time.Now().UTC())
 
-	svc, err := service.New(st, cfg)
+	svc, err := service.New(st, cfg, log)
 	if err != nil {
 		_ = database.Close(db)
 		return nil, err

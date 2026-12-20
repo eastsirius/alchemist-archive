@@ -18,11 +18,6 @@ func (h *Handler) publicInfo(c *gin.Context) {
 		return
 	}
 
-	appName := service.DefaultSettings().AppName
-	if settings, err := h.svc.GetSettings(c.Request.Context()); err == nil {
-		appName = settings.AppName
-	}
-
 	authSource := model.AuthSourceLocal
 	if h.cfg.AppMode == config.ModeFnOS {
 		authSource = model.AuthSourceFnOS
@@ -33,7 +28,7 @@ func (h *Handler) publicInfo(c *gin.Context) {
 		"mode":           h.cfg.AppMode,
 		"auth_source":    authSource,
 		"setup_required": required,
-		"app_name":       appName,
+		"app_name":       service.DefaultAppName,
 		"locales":        h.i18n.Supported(),
 		"default_locale": h.i18n.Default(),
 	})

@@ -5,6 +5,8 @@ import type {
   ArchiveFileHistory,
   ArchiveOperation,
   ArchiveVersion,
+  BackupTask,
+  BackupTaskTriggerType,
   DirectoryListing,
   Me,
   Paginated,
@@ -72,7 +74,7 @@ export const adminApi = {
   getSettings() {
     return api.get<Settings>('/admin/settings')
   },
-  saveSettings(settings: Pick<Settings, 'app_name' | 'retention_days'>) {
+  saveSettings(settings: Settings) {
     return api.put<Settings>('/admin/settings', settings)
   },
   listDirectories(path?: string) {
@@ -98,6 +100,49 @@ export interface UpdateArchivePayload {
   name?: string
   description?: string
   data_dir?: string
+}
+
+export interface BackupTaskStagePayload {
+  duration_days: number
+  interval_days: number
+}
+
+export interface SaveBackupTaskPayload {
+  name: string
+  description: string
+  enabled: boolean
+  trigger_type: BackupTaskTriggerType
+  interval_minutes: number
+  start_at: string | null
+  time_of_day: string
+  weekdays: number[]
+  month_days: number[]
+  archive_ids: number[]
+  stages: BackupTaskStagePayload[]
+}
+
+export interface BackupTaskListParams {
+  query?: string
+  page?: number
+  page_size?: number
+}
+
+export const backupTaskApi = {
+  listTasks(params: BackupTaskListParams = {}) {
+    return api.get<Paginated<BackupTask>>('/backup-tasks', { params })
+  },
+  getTask(id: number) {
+    return api.get<BackupTask>(`/backup-tasks/${id}`)
+  },
+  createTask(payload: SaveBackupTaskPayload) {
+    return api.post<BackupTask>('/backup-tasks', payload)
+  },
+  updateTask(id: number, payload: SaveBackupTaskPayload) {
+    return api.patch<BackupTask>(`/backup-tasks/${id}`, payload)
+  },
+  deleteTask(id: number) {
+    return api.delete(`/backup-tasks/${id}`)
+  },
 }
 
 export const archiveApi = {

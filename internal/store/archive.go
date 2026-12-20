@@ -93,16 +93,18 @@ func (s *Store) ListArchives(ctx context.Context, query string, page, pageSize i
 	return archives, total, nil
 }
 
-// DeleteArchive 删除档案库记录。
+// DeleteArchive 删除档案库记录，并清理备份任务关联。
 func (s *Store) DeleteArchive(ctx context.Context, id int64) error {
-	res := s.db.WithContext(ctx).Delete(&model.Archive{}, id)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Delete(&model.Archive{}, id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Where("archive_id = ?", id).Delete(&model.BackupTaskArchive{}).Error
+	})
 }
 
 // UpdateArchiveBackupResult 更新最近一次备份结果。

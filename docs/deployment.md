@@ -62,7 +62,7 @@ DATA_DIR="$(pwd)/.data/dev" BACKUP_ROOT="$(pwd)/.data/dev/backups" HTTP_ADDR=:80
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-返回 `{"status":"ok","version":"0.1.0-1"}` 表示服务正常。
+返回 `{"status":"ok","version":"0.1.0-3"}` 表示服务正常。
 
 ## 二、飞牛应用部署
 
@@ -72,12 +72,12 @@ curl -fsS http://127.0.0.1:8080/healthz
 ./scripts/build-image.sh
 ```
 
-默认镜像：`ghcr.io/eastsirius/alchemist-archive:0.1.0-1`，同时导出 `bin/alchemist-archive-0.1.0-1.tar`。
+默认镜像：`ghcr.io/eastsirius/alchemist-archive:0.1.0-3`，同时导出 `bin/alchemist-archive-0.1.0-3.tar`。
 
 飞牛设备通常为 x86_64 架构。若在 ARM 设备上构建，请显式指定平台：
 
 ```bash
-docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.0-1 .
+docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.0-3 .
 ```
 
 ### 2. 构建应用包
@@ -88,13 +88,13 @@ docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.
 ./scripts/build-fpk.sh
 ```
 
-产物：`dist/alchemist-archive-0.1.0-1.fpk`。
+产物：`dist/alchemist-archive-0.1.0-3.fpk`。
 
 ### 3. 安装
 
 ```bash
-docker load -i bin/alchemist-archive-0.1.0-1.tar
-appcenter-cli install-fpk dist/alchemist-archive-0.1.0-1.fpk
+docker load -i bin/alchemist-archive-0.1.0-3.tar
+appcenter-cli install-fpk dist/alchemist-archive-0.1.0-3.fpk
 ```
 
 安装后从飞牛桌面点击“炼金术师的档案室”进入。

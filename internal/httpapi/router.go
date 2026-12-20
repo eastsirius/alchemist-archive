@@ -48,6 +48,7 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		authed.GET("/archives/:id/versions/:version/download", h.downloadArchiveFile)
 		authed.GET("/archives/:id/files/history", h.getArchiveFileHistory)
 		authed.GET("/backup-tasks", h.listBackupTasks)
+		authed.GET("/backup-tasks/:id", h.getBackupTask)
 		authed.GET("/backup-runs", h.listBackupRuns)
 
 		admin := authed.Group("/admin")
@@ -67,9 +68,9 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		writes.DELETE("/archives/:id", h.deleteArchive)
 		writes.POST("/archives/:id/backups", h.startArchiveBackup)
 		writes.POST("/archives/:id/versions/delete", h.deleteArchiveVersions)
-		writes.POST("/backup-tasks", h.notImplemented)
-		writes.PATCH("/backup-tasks/:id", h.notImplemented)
-		writes.DELETE("/backup-tasks/:id", h.notImplemented)
+		writes.POST("/backup-tasks", h.createBackupTask)
+		writes.PATCH("/backup-tasks/:id", h.updateBackupTask)
+		writes.DELETE("/backup-tasks/:id", h.deleteBackupTask)
 		writes.POST("/backup-tasks/:id/run", h.notImplemented)
 
 		r.GET(prefix+"/healthz", h.health)

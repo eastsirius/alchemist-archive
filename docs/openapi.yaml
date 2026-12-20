@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: 炼金术师的档案室 API
-  version: 0.1.0-1
+  version: 0.1.0-3
   description: |
     API 文档。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
     `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
-    档案库管理已实现；备份任务、备份记录当前仅提供占位查询接口。
+    档案库管理、备份任务（备份计划与多阶段版本管理）已实现；备份记录当前仅提供占位查询接口。
 servers:
   - url: /api/v1
     description: 根路径
@@ -18,6 +18,7 @@ tags:
   - name: 用户管理
   - name: 系统设置
   - name: 档案库
+  - name: 备份任务
   - name: 业务占位
 
 security:
@@ -271,7 +272,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SettingsUpdateRequest'
+              $ref: '#/components/schemas/Settings'
       responses:
         '200':
           description: 已保存的全局配置
@@ -664,52 +665,125 @@ paths:
 
   /backup-tasks:
     get:
-      tags: [业务占位]
-      summary: 备份任务占位列表
+      tags: [备份任务]
+      summary: 备份任务分页列表
+      parameters:
+        - in: query
+          name: query
+          schema:
+            type: string
+          description: 任务名称或描述关键字
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
-          description: 空列表
+          description: 备份任务分页列表
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmptyList'
+                $ref: '#/components/schemas/BackupTaskList'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
-      tags: [业务占位]
-      summary: 新建备份任务（框架期未实现）
+      tags: [备份任务]
+      summary: 新建备份任务（仅管理员）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupTaskSaveRequest'
       responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupTask'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /backup-tasks/{id}:
+    get:
+      tags: [备份任务]
+      summary: 备份任务详情
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 备份任务详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupTask'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
-      tags: [业务占位]
-      summary: 修改备份任务（框架期未实现）
+      tags: [备份任务]
+      summary: 修改备份任务（仅管理员）
       parameters:
         - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupTaskSaveRequest'
       responses:
+        '200':
+          description: 已修改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupTask'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
-      tags: [业务占位]
-      summary: 删除备份任务（框架期未实现）
+      tags: [备份任务]
+      summary: 删除备份任务（仅管理员，不删除已有备份版本）
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /backup-tasks/{id}/run:
     post:
-      tags: [业务占位]
-      summary: 执行备份任务（框架期未实现）
+      tags: [备份任务]
+      summary: 立即执行备份任务（占位，暂未实现）
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -836,7 +910,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.1.0-1
+          example: 0.1.0-3
         mode:
           type: string
           enum: [standalone, fnos]
@@ -917,31 +991,14 @@ components:
 
     Settings:
       type: object
-      required: [app_name, retention_days, backup_root]
+      required: [retention_days]
       properties:
-        app_name:
-          type: string
-          maxLength: 64
         retention_days:
           type: integer
           minimum: 1
           maximum: 3650
-        backup_root:
-          type: string
-          readOnly: true
-          description: 全局备份目录，普通部署由 BACKUP_ROOT 配置，飞牛模式固定为 $DATA_DIR/backups
-
-    SettingsUpdateRequest:
-      type: object
-      required: [app_name, retention_days]
-      properties:
-        app_name:
-          type: string
-          maxLength: 64
-        retention_days:
-          type: integer
-          minimum: 1
-          maximum: 3650
+          default: 365
+          description: 备份记录保存天数
 
     DirectoryEntry:
       type: object
@@ -968,6 +1025,184 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DirectoryEntry'
+
+    BackupTaskStage:
+      type: object
+      required: [position, duration_days, interval_days]
+      properties:
+        position:
+          type: integer
+          description: 阶段顺序，从 1 开始
+        duration_days:
+          type: integer
+          description: 阶段时长（天）
+        interval_days:
+          type: integer
+          description: 版本间隔（天），第一阶段固定为 0
+
+    BackupTaskArchiveRef:
+      type: object
+      required: [id, name, data_dir]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        data_dir:
+          type: string
+
+    BackupTask:
+      type: object
+      required: [id, name, description, enabled, trigger_type, interval_minutes, start_at, time_of_day, weekdays, month_days, archives, stages, next_run_at, last_run_at, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        enabled:
+          type: boolean
+        trigger_type:
+          type: string
+          enum: [interval, daily, weekly, monthly]
+        interval_minutes:
+          type: integer
+          description: 定时备份间隔（分钟）
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 定时备份首次时间
+        time_of_day:
+          type: string
+          nullable: true
+          description: 每天/周/月备份时间 HH:MM
+        weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          description: 每周备份星期（ISO 1-7，周一至周日）
+        month_days:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 31
+          description: 每月备份日期
+        archives:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupTaskArchiveRef'
+        stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupTaskStage'
+        next_run_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_run_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_by:
+          type: integer
+          format: int64
+        updated_by:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    BackupTaskList:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupTask'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    BackupTaskStageInput:
+      type: object
+      required: [duration_days, interval_days]
+      properties:
+        duration_days:
+          type: integer
+          minimum: 1
+        interval_days:
+          type: integer
+          minimum: 0
+          description: 第一阶段强制为 0；后续阶段必须 >= 1
+
+    BackupTaskSaveRequest:
+      type: object
+      required: [name, trigger_type, archive_ids]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        enabled:
+          type: boolean
+          default: true
+        trigger_type:
+          type: string
+          enum: [interval, daily, weekly, monthly]
+        interval_minutes:
+          type: integer
+          minimum: 1
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 定时备份首次时间，缺省表示立即开始
+        time_of_day:
+          type: string
+          example: "02:30"
+        weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        month_days:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 31
+        archive_ids:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int64
+        stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupTaskStageInput'
+          description: 缺省时默认创建一个 30 天、间隔为 0 的第一阶段
 
     EmptyList:
       type: object

@@ -314,7 +314,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { adminApi, archiveApi } from '@/api'
+import { archiveApi } from '@/api'
 import DirectoryPickerDialog from '@/components/DirectoryPickerDialog.vue'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -346,9 +346,6 @@ onMounted(async () => {
   isMobile.value = mediaQuery.matches
   mediaQuery.addEventListener('change', onMediaChange)
   await load()
-  if (auth.isAdmin) {
-    loadBackupRoot()
-  }
 })
 
 onBeforeUnmount(() => {
@@ -497,8 +494,6 @@ const formVisible = ref(false)
 const formSubmitting = ref(false)
 const formRef = ref<FormInstance>()
 const editing = ref<Archive | null>(null)
-const backupRoot = ref<string | null>(null)
-let backupRootLoaded = false
 const pickerVisible = ref(false)
 
 const form = reactive({
@@ -508,14 +503,7 @@ const form = reactive({
 })
 
 const pickerInitialPath = computed(() => form.data_dir || '/')
-const backupDirHint = computed(() => {
-  if (backupRoot.value) {
-    return t('archives.backupDirAutoHintWithRoot', {
-      root: backupRoot.value.replace(/[\\/]+$/, ''),
-    })
-  }
-  return t('archives.backupDirAutoHint')
-})
+const backupDirHint = computed(() => t('archives.backupDirAutoHint'))
 
 const dirLocked = computed(() => {
   if (!editing.value) {
@@ -543,19 +531,6 @@ const formRules = computed<FormRules>(() => ({
   ],
 }))
 
-async function loadBackupRoot() {
-  if (backupRootLoaded) {
-    return
-  }
-  try {
-    const { data } = await adminApi.getSettings()
-    backupRoot.value = data.backup_root || null
-    backupRootLoaded = true
-  } catch {
-    /* 读取全局备份目录失败时使用通用提示 */
-  }
-}
-
 function openDirectoryPicker() {
   if (dirLocked.value) {
     return
@@ -569,7 +544,6 @@ function onDirectorySelected(path: string) {
 }
 
 async function openCreate() {
-  await loadBackupRoot()
   editing.value = null
   form.name = ''
   form.description = ''

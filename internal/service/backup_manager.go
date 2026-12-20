@@ -122,6 +122,102 @@ func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 	return nil
 }
 
+// RunScheduled 同步执行一次计划备份，并在结束后更新档案库最近备份状态。
+func (m *BackupManager) RunScheduled(ctx context.Context, archive *model.Archive, operatorName string) error {
+	m.mu.Lock()
+	if _, ok := m.running[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.BackupInProgress
+	}
+	if _, ok := m.deleting[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	m.running[archive.ID] = cancel
+	m.wg.Add(1)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.running, archive.ID)
+		m.mu.Unlock()
+		cancel()
+		m.wg.Done()
+	}()
+
+	archiveID := archive.ID
+	result, err := backup.Run(runCtx, backup.RunInput{
+		ArchiveID:    archiveID,
+		ArchiveName:  archive.Name,
+		DataDir:      archive.DataDir,
+		BackupDir:    m.archiveBackupDir(archiveID),
+		OperatorID:   0,
+		OperatorName: operatorName,
+		TriggerType:  backup.TriggerScheduled,
+	})
+	now := time.Now().UTC()
+	if err != nil {
+		msg := err.Error()
+		if len(msg) > 1000 {
+			msg = msg[:1000]
+		}
+		_ = m.store.UpdateArchiveBackupResult(context.Background(), archiveID, archive.LastVersion, model.BackupStatusFailed, msg, now)
+		return err
+	}
+	_ = m.store.UpdateArchiveBackupResult(context.Background(), archiveID, result.VersionNo, model.BackupStatusSuccess, "", now)
+	return nil
+}
+
+// DeleteScheduled 同步执行计划版本保留清理，validate 在校验并加锁后同步执行。
+func (m *BackupManager) DeleteScheduled(ctx context.Context, archive *model.Archive, versions []int64, operatorName string, validate func() error) error {
+	m.mu.Lock()
+	if _, ok := m.running[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
+	}
+	if _, ok := m.deleting[archive.ID]; ok {
+		m.mu.Unlock()
+		return apperr.ArchiveBusy
+	}
+	delCtx, cancel := context.WithCancel(ctx)
+	m.deleting[archive.ID] = cancel
+	m.wg.Add(1)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.deleting, archive.ID)
+		m.mu.Unlock()
+		cancel()
+		m.wg.Done()
+	}()
+
+	if err := validate(); err != nil {
+		return err
+	}
+
+	archiveID := archive.ID
+	archiveLastVersion := archive.LastVersion
+	backupDir := m.archiveBackupDir(archiveID)
+	versionList := append([]int64(nil), versions...)
+	result, err := backup.DeleteVersions(delCtx, backup.DeleteInput{
+		BackupDir:    backupDir,
+		Versions:     versionList,
+		OperatorID:   0,
+		OperatorName: operatorName,
+	})
+	if err != nil {
+		return err
+	}
+	if result.AllDeleted {
+		_ = m.store.ResetArchiveBackupState(context.Background(), archiveID)
+		return nil
+	}
+	if result.LatestRemaining != nil && result.LatestRemaining.VersionNo != archiveLastVersion {
+		_ = m.store.SyncArchiveLatestVersion(context.Background(), archiveID, result.LatestRemaining.VersionNo, result.LatestRemaining.FinishedAt)
+	}
+	return nil
+}
+
 // StartDelete 启动一次后台版本删除任务。validate 在加锁并标记删除中之后同步执行。
 func (m *BackupManager) StartDelete(archive *model.Archive, versions []int64, actor *model.User, validate func() error) error {
 	m.mu.Lock()
