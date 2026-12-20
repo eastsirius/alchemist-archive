@@ -104,13 +104,12 @@ func TestArchiveVersionViewing(t *testing.T) {
 
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
-	backupDir := filepath.Join(root, "backup")
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatalf("创建数据目录失败: %v", err)
 	}
 
 	resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
-		"name": "版本查看测试", "data_dir": dataDir, "backup_dir": backupDir,
+		"name": "版本查看测试", "data_dir": dataDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("创建档案库失败: %d %s", resp.StatusCode, data)
@@ -410,18 +409,18 @@ func TestArchiveVersionDeleteFlow(t *testing.T) {
 
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
-	backupDir := filepath.Join(root, "backup")
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatalf("创建数据目录失败: %v", err)
 	}
 	resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
-		"name": "版本删除测试", "data_dir": dataDir, "backup_dir": backupDir,
+		"name": "版本删除测试", "data_dir": dataDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("创建档案库失败: %d %s", resp.StatusCode, data)
 	}
 	arch := decode[archiveView](t, data)
 	archID := arch.ID
+	backupDir := arch.BackupDir
 
 	// 无版本时删除返回 409
 	resp = requestVersionDelete(t, s, admin, archID, []int64{1})

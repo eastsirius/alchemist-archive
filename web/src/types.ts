@@ -31,8 +31,19 @@ export interface Me {
 
 export interface Settings {
   app_name: string
-  archive_root: string
   retention_days: number
+  backup_root: string
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+}
+
+export interface DirectoryListing {
+  path: string
+  parent: string
+  items: DirectoryEntry[]
 }
 
 export interface Paginated<T> {

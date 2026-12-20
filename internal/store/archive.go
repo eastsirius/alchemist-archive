@@ -13,17 +13,12 @@ import (
 var (
 	// ErrArchiveNameConflict 表示档案库名称重复。
 	ErrArchiveNameConflict = errors.New("archive name conflict")
-	// ErrArchiveBackupDirConflict 表示备份目录已被占用。
-	ErrArchiveBackupDirConflict = errors.New("archive backup dir conflict")
 )
 
 // CreateArchive 创建档案库。
 func (s *Store) CreateArchive(ctx context.Context, archive *model.Archive) error {
 	if err := s.db.WithContext(ctx).Create(archive).Error; err != nil {
 		if isUniqueViolation(err) {
-			if s.archiveBackupDirExists(ctx, archive.BackupDir, 0) {
-				return ErrArchiveBackupDirConflict
-			}
 			return ErrArchiveNameConflict
 		}
 		return err
@@ -35,26 +30,11 @@ func (s *Store) CreateArchive(ctx context.Context, archive *model.Archive) error
 func (s *Store) SaveArchive(ctx context.Context, archive *model.Archive) error {
 	if err := s.db.WithContext(ctx).Save(archive).Error; err != nil {
 		if isUniqueViolation(err) {
-			if s.archiveBackupDirExists(ctx, archive.BackupDir, archive.ID) {
-				return ErrArchiveBackupDirConflict
-			}
 			return ErrArchiveNameConflict
 		}
 		return err
 	}
 	return nil
-}
-
-func (s *Store) archiveBackupDirExists(ctx context.Context, backupDir string, excludeID int64) bool {
-	q := s.db.WithContext(ctx).Model(&model.Archive{}).Where("backup_dir = ?", backupDir)
-	if excludeID > 0 {
-		q = q.Where("id <> ?", excludeID)
-	}
-	var n int64
-	if err := q.Count(&n).Error; err != nil {
-		return false
-	}
-	return n > 0
 }
 
 // ArchiveByID 按主键查询档案库。

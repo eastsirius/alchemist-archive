@@ -28,6 +28,7 @@
 | 400 | `NAME_TOO_LONG` | `errors.name_too_long` | 名称超过长度限制 |
 | 400 | `INVALID_SETTING` | `errors.invalid_setting` | 系统设置值不合法 |
 | 400 | `ARCHIVE_PATH_INVALID` | `errors.archive_path_invalid` | 档案库目录路径无效或不可访问 |
+| 400 | `DIRECTORY_UNAVAILABLE` | `errors.directory_unavailable` | 目录选择器请求的目录不存在或无法访问 |
 | 401 | `UNAUTHORIZED` | `errors.unauthorized` | 未登录或会话失效 |
 | 401 | `INVALID_CREDENTIALS` | `errors.invalid_credentials` | 用户名或密码错误 |
 | 403 | `FORBIDDEN` | `errors.forbidden` | 通用无权限 |
@@ -43,7 +44,7 @@
 | 409 | `SETUP_REQUIRED` | `errors.setup_required` | 应用尚未初始化 |
 | 409 | `SETUP_COMPLETED` | `errors.setup_completed` | 应用已完成初始化 |
 | 409 | `ARCHIVE_NAME_EXISTS` | `errors.archive_name_exists` | 档案库名称已存在 |
-| 409 | `ARCHIVE_PATH_CONFLICT` | `errors.archive_path_conflict` | 档案库目录冲突（相同、嵌套或被其他档案库占用） |
+| 409 | `ARCHIVE_PATH_CONFLICT` | `errors.archive_path_conflict` | 数据目录与全局备份目录或档案库备份目录冲突 |
 | 409 | `ARCHIVE_PATH_IMMUTABLE` | `errors.archive_path_immutable` | 档案库已有备份版本，不能修改目录 |
 | 409 | `ARCHIVE_BUSY` | `errors.archive_busy` | 档案库正在备份，禁止修改或删除 |
 | 409 | `BACKUP_IN_PROGRESS` | `errors.backup_in_progress` | 该档案库已有备份正在执行 |

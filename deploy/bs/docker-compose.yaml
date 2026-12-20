@@ -1,6 +1,6 @@
 services:
   alchemist-archive:
-    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-0}"
+    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-1}"
     container_name: alchemist-archive
     restart: unless-stopped
     ports:
@@ -9,6 +9,7 @@ services:
       APP_MODE: standalone
       DATA_DIR: /data
       DB_PATH: /data/db/archive.db
+      BACKUP_ROOT: /backup
       SESSION_TTL: "${SESSION_TTL:-168h}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
@@ -17,3 +18,4 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - "${ARCHIVE_DATA_DIR:-./data}:/data"
+      - "${ARCHIVE_BACKUP_DIR:-./backup}:/backup"

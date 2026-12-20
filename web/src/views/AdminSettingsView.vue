@@ -15,8 +15,9 @@
         <el-form-item :label="t('settings.appName')" prop="app_name">
           <el-input v-model="form.app_name" maxlength="64" show-word-limit />
         </el-form-item>
-        <el-form-item :label="t('settings.archiveRoot')" prop="archive_root">
-          <el-input v-model="form.archive_root" />
+        <el-form-item :label="t('settings.backupRoot')">
+          <el-input :model-value="form.backup_root" readonly />
+          <div class="field-hint">{{ backupRootHint }}</div>
         </el-form-item>
         <el-form-item :label="t('settings.retentionDays')" prop="retention_days">
           <el-input-number v-model="form.retention_days" :min="1" :max="3650" />
@@ -44,16 +45,16 @@ const loading = ref(false)
 const saving = ref(false)
 const form = reactive<Settings>({
   app_name: '',
-  archive_root: '',
   retention_days: 90,
+  backup_root: '',
 })
+
+const backupRootHint = computed(() =>
+  app.mode === 'fnos' ? t('settings.backupRootFnosHint') : t('settings.backupRootStandaloneHint'),
+)
 
 const rules = computed<FormRules>(() => ({
   app_name: [{ required: true, message: t('settings.appNameRequired'), trigger: 'blur' }],
-  archive_root: [
-    { required: true, message: t('settings.archiveRootRequired'), trigger: 'blur' },
-    { pattern: /^\//, message: t('settings.archiveRootAbsolute'), trigger: 'blur' },
-  ],
   retention_days: [{ required: true, message: t('settings.retentionRequired'), trigger: 'change' }],
 }))
 
@@ -82,7 +83,10 @@ async function save() {
 
   saving.value = true
   try {
-    const { data } = await adminApi.saveSettings({ ...form })
+    const { data } = await adminApi.saveSettings({
+      app_name: form.app_name,
+      retention_days: form.retention_days,
+    })
     Object.assign(form, data)
     if (app.info) {
       app.info.app_name = data.app_name
@@ -95,3 +99,12 @@ async function save() {
   }
 }
 </script>
+
+<style scoped>
+.field-hint {
+  margin-top: 6px;
+  color: var(--archive-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+</style>

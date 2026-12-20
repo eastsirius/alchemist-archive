@@ -61,7 +61,6 @@ func (h *Handler) createArchive(c *gin.Context) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		DataDir     string `json:"data_dir"`
-		BackupDir   string `json:"backup_dir"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		h.abort(c, apperr.InvalidRequest)
@@ -71,7 +70,6 @@ func (h *Handler) createArchive(c *gin.Context) {
 		Name:        req.Name,
 		Description: req.Description,
 		DataDir:     req.DataDir,
-		BackupDir:   req.BackupDir,
 	})
 	if err != nil {
 		h.respondError(c, err)
@@ -90,7 +88,6 @@ func (h *Handler) updateArchive(c *gin.Context) {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
 		DataDir     *string `json:"data_dir"`
-		BackupDir   *string `json:"backup_dir"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		h.abort(c, apperr.InvalidRequest)
@@ -100,7 +97,6 @@ func (h *Handler) updateArchive(c *gin.Context) {
 		Name:        req.Name,
 		Description: req.Description,
 		DataDir:     req.DataDir,
-		BackupDir:   req.BackupDir,
 	})
 	if err != nil {
 		h.respondError(c, err)

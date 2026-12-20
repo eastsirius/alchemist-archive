@@ -1,6 +1,6 @@
 services:
   alchemist-archive:
-    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-0}"
+    image: "${ARCHIVE_IMAGE:-ghcr.io/eastsirius/alchemist-archive:0.1.0-1}"
     container_name: alchemist-archive
     restart: unless-stopped
     environment:
@@ -8,6 +8,7 @@ services:
       APP_SOCKET: /run/archive/app.sock
       DATA_DIR: /data
       DB_PATH: /data/db/archive.db
+      # 飞牛模式全局备份目录固定为 $DATA_DIR/backups（即 /data/backups），位于应用数据卷内
       TZ: "${TRIM_SYS_TIMEZONE:-Asia/Shanghai}"
     volumes:
       - "${TRIM_APPDEST}:/run/archive"

@@ -5,6 +5,7 @@ import type {
   ArchiveFileHistory,
   ArchiveOperation,
   ArchiveVersion,
+  DirectoryListing,
   Me,
   Paginated,
   PublicInfo,
@@ -71,8 +72,13 @@ export const adminApi = {
   getSettings() {
     return api.get<Settings>('/admin/settings')
   },
-  saveSettings(settings: Settings) {
+  saveSettings(settings: Pick<Settings, 'app_name' | 'retention_days'>) {
     return api.put<Settings>('/admin/settings', settings)
+  },
+  listDirectories(path?: string) {
+    return api.get<DirectoryListing>('/admin/fs/dirs', {
+      params: path ? { path } : {},
+    })
   },
 }
 
@@ -86,14 +92,12 @@ export interface CreateArchivePayload {
   name: string
   description: string
   data_dir: string
-  backup_dir: string
 }
 
 export interface UpdateArchivePayload {
   name?: string
   description?: string
   data_dir?: string
-  backup_dir?: string
 }
 
 export const archiveApi = {

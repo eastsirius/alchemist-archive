@@ -24,6 +24,7 @@ type Config struct {
 	AppSocket    string        `yaml:"app_socket"`
 	DataDir      string        `yaml:"data_dir"`
 	DBPath       string        `yaml:"db_path"`
+	BackupRoot   string        `yaml:"backup_root"`
 	SessionTTL   time.Duration `yaml:"session_ttl"`
 	CookieSecure bool          `yaml:"cookie_secure"`
 	LogLevel     string        `yaml:"log_level"`
@@ -41,6 +42,7 @@ func Defaults() Config {
 		AppSocket:   "/run/archive/app.sock",
 		DataDir:     dataDir,
 		DBPath:      filepath.Join(dataDir, "db", "archive.db"),
+		BackupRoot:  filepath.Join(dataDir, "backups"),
 		SessionTTL:  168 * time.Hour,
 		LogLevel:    "info",
 		LogFormat:   "json",
@@ -67,6 +69,14 @@ func Load(version string) (Config, error) {
 	if cfg.DBPath == "" {
 		cfg.DBPath = filepath.Join(cfg.DataDir, "db", "archive.db")
 	}
+	cfg.BackupRoot = strings.TrimSpace(cfg.BackupRoot)
+	if cfg.AppMode == ModeFnOS {
+		// 飞牛应用模式下备份目录固定放在应用数据目录内。
+		cfg.BackupRoot = filepath.Join(cfg.DataDir, "backups")
+	} else if cfg.BackupRoot == "" {
+		cfg.BackupRoot = filepath.Join(cfg.DataDir, "backups")
+	}
+	cfg.BackupRoot = filepath.Clean(cfg.BackupRoot)
 	if cfg.Version == "" {
 		cfg.Version = "dev"
 	}
@@ -85,6 +95,9 @@ func (c Config) Validate() error {
 	}
 	if c.DBPath == "" {
 		return fmt.Errorf("必须配置 DB_PATH")
+	}
+	if c.BackupRoot == "" || !filepath.IsAbs(c.BackupRoot) || filepath.Dir(c.BackupRoot) == c.BackupRoot {
+		return fmt.Errorf("BACKUP_ROOT 必须是有效的绝对目录路径")
 	}
 	if c.SessionTTL <= 0 {
 		return fmt.Errorf("SESSION_TTL 必须大于 0")
@@ -107,6 +120,7 @@ func applyEnv(c *Config) {
 	setString(&c.AppSocket, "APP_SOCKET")
 	setString(&c.DataDir, "DATA_DIR")
 	setString(&c.DBPath, "DB_PATH")
+	setString(&c.BackupRoot, "BACKUP_ROOT")
 	setString(&c.LogLevel, "LOG_LEVEL")
 	setString(&c.LogFormat, "LOG_FORMAT")
 	setString(&c.I18nDefault, "I18N_DEFAULT")

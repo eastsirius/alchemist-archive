@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 炼金术师的档案室 API
-  version: 0.1.0-0
+  version: 0.1.0-1
   description: |
     API 文档。普通部署使用 Cookie 会话；飞牛应用模式由飞牛统一网关注入
     `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头完成认证。
@@ -271,7 +271,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Settings'
+              $ref: '#/components/schemas/SettingsUpdateRequest'
       responses:
         '200':
           description: 已保存的全局配置
@@ -279,6 +279,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Settings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/fs/dirs:
+    get:
+      tags: [系统设置]
+      summary: 浏览服务端目录（仅管理员）
+      parameters:
+        - in: query
+          name: path
+          schema:
+            type: string
+          description: 目录绝对路径，缺省为 /
+      responses:
+        '200':
+          description: 当前目录及子目录列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryListing'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -812,7 +836,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.1.0-0
+          example: 0.1.0-1
         mode:
           type: string
           enum: [standalone, fnos]
@@ -893,18 +917,57 @@ components:
 
     Settings:
       type: object
-      required: [app_name, archive_root, retention_days]
+      required: [app_name, retention_days, backup_root]
       properties:
         app_name:
           type: string
           maxLength: 64
-        archive_root:
-          type: string
-          description: 档案库根目录，必须是绝对路径
         retention_days:
           type: integer
           minimum: 1
           maximum: 3650
+        backup_root:
+          type: string
+          readOnly: true
+          description: 全局备份目录，普通部署由 BACKUP_ROOT 配置，飞牛模式固定为 $DATA_DIR/backups
+
+    SettingsUpdateRequest:
+      type: object
+      required: [app_name, retention_days]
+      properties:
+        app_name:
+          type: string
+          maxLength: 64
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+
+    DirectoryEntry:
+      type: object
+      required: [name, path]
+      properties:
+        name:
+          type: string
+          description: 目录名
+        path:
+          type: string
+          description: 目录绝对路径
+
+    DirectoryListing:
+      type: object
+      required: [path, parent, items]
+      properties:
+        path:
+          type: string
+          description: 当前目录绝对路径
+        parent:
+          type: string
+          description: 上级目录绝对路径，根目录时为空字符串
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryEntry'
 
     EmptyList:
       type: object
@@ -965,7 +1028,8 @@ components:
           description: 本地数据目录绝对路径
         backup_dir:
           type: string
-          description: 备份数据库目录绝对路径
+          readOnly: true
+          description: 只读，自动由全局备份目录与档案库 ID 组成
         last_version:
           type: integer
           format: int64
@@ -1021,7 +1085,7 @@ components:
 
     ArchiveCreateRequest:
       type: object
-      required: [name, data_dir, backup_dir]
+      required: [name, data_dir]
       properties:
         name:
           type: string
@@ -1032,9 +1096,6 @@ components:
         data_dir:
           type: string
           description: 必须为已存在的绝对路径目录
-        backup_dir:
-          type: string
-          description: 绝对路径目录，不存在时自动创建
 
     ArchiveUpdateRequest:
       type: object
@@ -1046,9 +1107,6 @@ components:
           type: string
           maxLength: 512
         data_dir:
-          type: string
-          description: 仅在尚未产生备份版本时允许修改
-        backup_dir:
           type: string
           description: 仅在尚未产生备份版本时允许修改
 
@@ -1203,7 +1261,7 @@ components:
           type: string
         path:
           type: string
-          description: 相对档案库根目录的路径
+          description: 相对档案库数据目录的路径
         type:
           type: string
           enum: [dir, file]

@@ -58,6 +58,7 @@ func New(cfg config.Config, svc *service.Service, i18nSvc *bizI18n.Service, log 
 		admin.POST("/users/:id/password", h.resetUserPassword)
 		admin.GET("/settings", h.getSettings)
 		admin.PUT("/settings", h.updateSettings)
+		admin.GET("/fs/dirs", h.listDirectories)
 
 		writes := authed.Group("")
 		writes.Use(h.requireAdmin())

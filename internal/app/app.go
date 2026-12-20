@@ -44,7 +44,11 @@ func New(cfg config.Config, log *slog.Logger) (*App, error) {
 	st := store.New(db)
 	_ = st.DeleteExpiredSessions(context.Background(), time.Now().UTC())
 
-	svc := service.New(st, cfg)
+	svc, err := service.New(st, cfg)
+	if err != nil {
+		_ = database.Close(db)
+		return nil, err
+	}
 	router := httpapi.New(cfg, svc, i18nSvc, log)
 	return &App{Config: cfg, DB: db, Router: router, Service: svc}, nil
 }

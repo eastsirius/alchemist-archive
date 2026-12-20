@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -13,18 +15,20 @@ import (
 
 // BackupManager 管理档案库的后台备份与版本删除任务。
 type BackupManager struct {
-	store    *store.Store
-	mu       sync.Mutex
-	running  map[int64]context.CancelFunc
-	deleting map[int64]context.CancelFunc
-	wg       sync.WaitGroup
+	store      *store.Store
+	backupRoot string
+	mu         sync.Mutex
+	running    map[int64]context.CancelFunc
+	deleting   map[int64]context.CancelFunc
+	wg         sync.WaitGroup
 }
 
-func newBackupManager(st *store.Store) *BackupManager {
+func newBackupManager(st *store.Store, backupRoot string) *BackupManager {
 	return &BackupManager{
-		store:    st,
-		running:  make(map[int64]context.CancelFunc),
-		deleting: make(map[int64]context.CancelFunc),
+		store:      st,
+		backupRoot: backupRoot,
+		running:    make(map[int64]context.CancelFunc),
+		deleting:   make(map[int64]context.CancelFunc),
 	}
 }
 
@@ -35,10 +39,15 @@ func (m *BackupManager) Recover(ctx context.Context) {
 		return
 	}
 	for _, archive := range archives {
-		_ = backup.RecoverDir(archive.BackupDir)
-		_ = backup.RecoverDeleteStaging(archive.BackupDir)
-		_ = backup.UpgradeRepo(archive.BackupDir)
+		dir := m.archiveBackupDir(archive.ID)
+		_ = backup.RecoverDir(dir)
+		_ = backup.RecoverDeleteStaging(dir)
+		_ = backup.UpgradeRepo(dir)
 	}
+}
+
+func (m *BackupManager) archiveBackupDir(id int64) string {
+	return filepath.Join(m.backupRoot, strconv.FormatInt(id, 10))
 }
 
 // IsRunning 判断档案库是否有备份任务正在执行。
@@ -77,7 +86,7 @@ func (m *BackupManager) Start(archive *model.Archive, actor *model.User) error {
 	archiveLastVersion := archive.LastVersion
 	archiveName := archive.Name
 	dataDir := archive.DataDir
-	backupDir := archive.BackupDir
+	backupDir := m.archiveBackupDir(archive.ID)
 	operatorID := actor.ID
 	operatorName := displayNameOf(actor)
 
@@ -140,7 +149,7 @@ func (m *BackupManager) StartDelete(archive *model.Archive, versions []int64, ac
 
 	archiveID := archive.ID
 	archiveLastVersion := archive.LastVersion
-	backupDir := archive.BackupDir
+	backupDir := m.archiveBackupDir(archive.ID)
 	operatorID := actor.ID
 	operatorName := displayNameOf(actor)
 	versionList := append([]int64(nil), versions...)

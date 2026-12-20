@@ -2,7 +2,7 @@
 
 一款支持飞牛 fnOS 应用与普通 Docker 部署两种运行方式的文件备份与管理应用。
 
-- 应用版本：`0.1.0-0`
+- 应用版本：`0.1.0-1`
 - 代码项目名：`alchemist-archive`
 - 当前状态：已实现双模式认证、用户管理、角色权限与档案库管理（差异备份）；备份任务、备份记录仍为占位模块。
 
@@ -13,6 +13,8 @@
 - 两种角色：管理员拥有全部权限；普通用户不可见系统设置与用户管理，业务模块只读
 - 权限骨架：后端强制校验管理员身份，普通用户调用管理或写接口返回 403
 - 档案库管理：档案库增删改查、后台异步差异备份、毫秒时间戳版本目录、数据库快照与操作历史
+- 目录选择：档案库本地数据目录通过弹窗浏览服务端目录选取
+- 全局备份目录：备份目录自动按 `<全局备份目录>/<档案库ID>` 分配，标准部署由部署配置指定，飞牛模式位于应用数据目录
 - 备份查看：版本详情（类型/创建人/总文件与物理文件统计）、资源管理器式目录预览、当前与历史版本切换
 - 文件版本历史与下载：沿重命名链路查看单个文件变更历史，按版本下载文件
 - 版本删除：支持删除任意单个版本或批量删除，自动迁移被后续版本引用的物理文件，删除前备份相关数据库文件，失败自动回滚
@@ -55,7 +57,7 @@ alchemist-archive/
 
 ```bash
 cp deploy/bs/.env.example deploy/bs/.env
-# 按需修改端口、数据目录等配置
+# 按需修改端口、数据目录、全局备份目录（ARCHIVE_BACKUP_DIR）等配置
 docker compose --env-file deploy/bs/.env -f deploy/bs/docker-compose.yaml up -d
 ```
 
@@ -63,7 +65,7 @@ docker compose --env-file deploy/bs/.env -f deploy/bs/docker-compose.yaml up -d
 
 使用独立版 Compose 时，可将 `docker compose` 替换为 `docker-compose`。
 
-镜像地址通过 `ARCHIVE_IMAGE` 指定，默认 `ghcr.io/eastsirius/alchemist-archive:0.1.0-0`。
+镜像地址通过 `ARCHIVE_IMAGE` 指定，默认 `ghcr.io/eastsirius/alchemist-archive:0.1.0-1`。
 
 ### 2. 普通部署（本地构建）
 
@@ -71,7 +73,7 @@ docker compose --env-file deploy/bs/.env -f deploy/bs/docker-compose.yaml up -d
 
 ```bash
 ./scripts/build.sh
-DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
+DATA_DIR="$(pwd)/.data/dev" BACKUP_ROOT="$(pwd)/.data/dev/backups" HTTP_ADDR=:8080 ./bin/archive
 ```
 
 访问 `http://127.0.0.1:8080`。
@@ -93,8 +95,8 @@ DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
 3. 在飞牛设备上加载镜像并安装：
 
 ```bash
-docker load -i alchemist-archive-0.1.0-0.tar
-appcenter-cli install-fpk alchemist-archive-0.1.0-0.fpk
+docker load -i alchemist-archive-0.1.0-1.tar
+appcenter-cli install-fpk alchemist-archive-0.1.0-1.fpk
 ```
 
 应用通过飞牛统一网关访问，入口为 `/app/alchemist-archive`。网关会透传 `X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin` 请求头，应用据此自动创建或同步飞牛用户。
@@ -122,7 +124,7 @@ appcenter-cli install-fpk alchemist-archive-0.1.0-0.fpk
 |---|---|---|
 | 登录、查看概览 | 允许 | 允许 |
 | 查看档案库、备份任务、备份记录 | 允许（只读） | 允许 |
-| 档案库新建、编辑、删除、立即备份 | 禁止（403） | 允许 |
+| 档案库新建、编辑、删除、立即备份 | 禁止（403） | 允许（备份目录自动分配） |
 | 备份任务管理（占位） | 禁止（403） | 框架期返回 501 |
 | 查看、修改系统设置 | 不可见 | 允许 |
 | 查看、管理用户 | 不可见 | 允许 |
@@ -138,6 +140,7 @@ appcenter-cli install-fpk alchemist-archive-0.1.0-0.fpk
 | `APP_SOCKET` | `/run/archive/app.sock` | 飞牛模式 Unix Socket |
 | `DATA_DIR` | `/data` | 数据根目录 |
 | `DB_PATH` | `$DATA_DIR/db/archive.db` | SQLite 数据库路径 |
+| `BACKUP_ROOT` | `$DATA_DIR/backups` | 全局备份目录；标准部署通过部署配置指定，飞牛模式固定 `$DATA_DIR/backups` |
 | `SESSION_TTL` | `168h` | 本地会话有效期 |
 | `COOKIE_SECURE` | `false` | HTTPS 部署时建议开启 |
 | `LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
@@ -178,7 +181,7 @@ npm run build
 
 ## 版本说明
 
-应用版本为 `0.1.0-0`，符合飞牛 `fnpack` 的 `x.y.z[-整数]` 格式。`VERSION`、`web/package.json` 与 `deploy/fnos/manifest` 保持一致，可用 `scripts/check-version.sh` 校验。
+应用版本为 `0.1.0-1`，符合飞牛 `fnpack` 的 `x.y.z[-整数]` 格式。`VERSION`、`web/package.json` 与 `deploy/fnos/manifest` 保持一致，可用 `scripts/check-version.sh` 校验。
 
 ## 当前范围
 
@@ -187,6 +190,7 @@ npm run build
 - 普通部署与飞牛应用两种运行形态
 - 本地账号、飞牛用户绑定、管理员/普通用户权限
 - 用户管理、系统设置、概览与档案库管理页面
+- 全局备份目录与档案库自动备份目录（`<全局备份目录>/<档案库ID>`）
 - 档案库备份数据库（SQLite）、版本目录（毫秒时间戳）、快照与操作历史
 - 备份版本查看、目录预览、文件版本历史与下载
 - Docker、Compose、飞牛应用包、构建脚本与文档

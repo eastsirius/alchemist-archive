@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 
 	"gitee.com/eastsirius/alchemist-archive/internal/config"
 	"gitee.com/eastsirius/alchemist-archive/internal/store"
@@ -14,12 +18,37 @@ type Service struct {
 	backups *BackupManager
 }
 
-// New 创建业务服务，并执行档案库备份异常恢复。
-func New(st *store.Store, cfg config.Config) *Service {
+// New 创建业务服务，初始化全局备份目录并执行档案库备份异常恢复。
+func New(st *store.Store, cfg config.Config) (*Service, error) {
+	if err := ensureBackupRoot(cfg.BackupRoot); err != nil {
+		return nil, err
+	}
 	s := &Service{store: st, cfg: cfg}
-	s.backups = newBackupManager(st)
+	s.backups = newBackupManager(st, cfg.BackupRoot)
 	s.backups.Recover(context.Background())
-	return s
+	return s, nil
+}
+
+func ensureBackupRoot(root string) error {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return fmt.Errorf("创建全局备份目录失败: %w", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("全局备份目录不可用: %s", root)
+	}
+	probe, err := os.CreateTemp(root, ".archive-write-check-*")
+	if err != nil {
+		return fmt.Errorf("全局备份目录不可写: %w", err)
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func (s *Service) archiveBackupDir(id int64) string {
+	return filepath.Join(s.cfg.BackupRoot, strconv.FormatInt(id, 10))
 }
 
 // Close 释放后台备份任务等资源。

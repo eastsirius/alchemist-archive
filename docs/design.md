@@ -3,7 +3,7 @@
 - 应用中文名：炼金术师的档案室
 - 应用英文名：Alchemist's Archive
 - 代码项目名：`alchemist-archive`
-- 应用版本：`0.1.0-0`
+- 应用版本：`0.1.0-1`
 - 文档状态：已确认
 
 ## 一、总体方案
@@ -103,8 +103,8 @@
 系统设置本期持久化以下字段，明确标注为框架预留项：
 
 - `app_name`：应用显示名称
-- `archive_root`：档案库根目录（默认 `/data/archives`）
 - `retention_days`：备份记录保留天数（默认 90）
+- 全局备份目录不在系统设置中修改：普通部署通过部署配置 `BACKUP_ROOT` 指定（Compose 中由宿主机目录 `ARCHIVE_BACKUP_DIR` 挂载到 `/backup`）；飞牛模式固定为应用数据目录下的 `backups` 目录（`$DATA_DIR/backups`）。系统设置接口只读返回 `backup_root`。
 
 ## 六、前端设计
 
@@ -122,6 +122,7 @@
 - 菜单按角色过滤：“系统设置”“用户管理”仅管理员渲染。
 - 普通用户页面不渲染写操作按钮；管理员可看到按钮，占位操作提示“功能开发中”。
 - 统一请求封装：自动附加 CSRF 头；401 跳登录；403 提示无权限。
+- 目录配置：管理员配置档案库本地数据目录时使用目录选择弹窗，由服务端目录浏览接口 `GET /api/v1/admin/fs/dirs` 提供目录列表。
 - 使用 `window.__ARCHIVE_BASE__` 与 `<base href>` 兼容飞牛网关子路径。
 - 前端构建产物输出至 `internal/webui/dist/`，由后端内嵌。
 
@@ -283,7 +284,8 @@ internal/app           依赖装配
 
 ### 14.1 范围
 
-- 档案库增删改查：名称、描述、本地数据目录、备份数据库目录
+- 档案库增删改查：名称、描述、本地数据目录；备份目录不可手动配置，自动由全局备份目录与档案库 ID 推导
+- 本地数据目录通过目录选择弹窗选取（管理员）
 - 档案库手动差异备份（后台异步执行）
 - 独立 SQLite 档案库备份数据库与版本目录（毫秒时间戳命名）
 - 备份管理操作历史（写入档案库备份数据库）
@@ -295,12 +297,13 @@ internal/app           依赖装配
 
 ```text
 <data_dir>/                           # 本地数据目录（只读扫描，仅备份普通文件）
-<backup_dir>/
-├── archive.db                        # 档案库备份数据库
-├── <毫秒时间戳>/                      # 版本目录，时间戳严格递增
-│   ├── <相对路径文件>                 # 仅存放该版本新增/修改的文件
-│   └── .archive/archive.db           # 该版本完成时的数据库快照
-└── <毫秒时间戳>.tmp/                  # 备份中暂存目录，成功后原子重命名
+<全局备份目录>/                       # 标准部署由 BACKUP_ROOT 配置；飞牛模式固定为 $DATA_DIR/backups
+└── <档案库ID>/                       # 档案库备份目录（自动推导，不可配置，下称 <backup_dir>）
+    ├── archive.db                    # 档案库备份数据库
+    ├── <毫秒时间戳>/                  # 版本目录，时间戳严格递增
+    │   ├── <相对路径文件>             # 仅存放该版本新增/修改的文件
+    │   └── .archive/archive.db       # 该版本完成时的数据库快照
+    └── <毫秒时间戳>.tmp/              # 备份中暂存目录，成功后原子重命名
 ```
 
 - 备份数据库中的文件路径均为相对 `data_dir` 的相对路径（`/` 分隔），不存绝对路径。
@@ -309,7 +312,7 @@ internal/app           依赖装配
 
 ### 14.3 数据模型
 
-主库新增 `archives` 表（`name` 唯一、`backup_dir` 唯一）。
+主库 `archives` 表（`name` 唯一），不保存备份目录字段；档案库备份目录由全局备份目录与档案库 ID 实时推导。
 
 档案库备份数据库（`<backup_dir>/archive.db`）包含：
 
@@ -350,9 +353,9 @@ internal/app           依赖装配
 | DELETE | `/api/v1/archives/:id?delete_backup_data=` | 管理员 | 删除档案库；可选择是否同时删除备份数据 |
 | POST | `/api/v1/archives/:id/backups` | 管理员 | 触发后台差异备份，返回 202 |
 
-新增错误码：`ARCHIVE_NOT_FOUND`、`ARCHIVE_NAME_EXISTS`、`ARCHIVE_PATH_INVALID`、`ARCHIVE_PATH_CONFLICT`、`ARCHIVE_PATH_IMMUTABLE`、`ARCHIVE_BUSY`、`BACKUP_IN_PROGRESS`、`BACKUP_FAILED`。
+新增错误码：`ARCHIVE_NOT_FOUND`、`ARCHIVE_NAME_EXISTS`、`ARCHIVE_PATH_INVALID`、`ARCHIVE_PATH_CONFLICT`、`ARCHIVE_PATH_IMMUTABLE`、`ARCHIVE_BUSY`、`BACKUP_IN_PROGRESS`、`BACKUP_FAILED`、`DIRECTORY_UNAVAILABLE`。
 
-路径规则：`data_dir` 必须为已存在的可读绝对路径目录；`backup_dir` 为绝对路径（不存在时自动创建）；两者不得相同或互相嵌套，备份目录不得与其他档案库目录冲突。
+路径规则：`data_dir` 必须为已存在的可读绝对路径目录，且不得与全局备份目录相同或互相嵌套；档案库备份目录固定为 `<全局备份目录>/<档案库ID>`，创建时自动初始化。管理员目录选择使用 `GET /api/v1/admin/fs/dirs?path=`。
 
 ## 十五、备份查看（已实现）
 

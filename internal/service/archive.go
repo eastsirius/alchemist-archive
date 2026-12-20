@@ -50,7 +50,6 @@ type ArchiveCreateInput struct {
 	Name        string
 	Description string
 	DataDir     string
-	BackupDir   string
 }
 
 // ArchiveUpdateInput 是修改档案库的输入。
@@ -58,7 +57,6 @@ type ArchiveUpdateInput struct {
 	Name        *string
 	Description *string
 	DataDir     *string
-	BackupDir   *string
 }
 
 // CreateArchive 创建档案库并初始化备份数据库。
@@ -75,13 +73,6 @@ func (s *Service) CreateArchive(ctx context.Context, actor *model.User, in Archi
 	if err != nil {
 		return nil, err
 	}
-	backupDir, err := normalizeArchiveDir(in.BackupDir)
-	if err != nil {
-		return nil, err
-	}
-	if pathOverlap(dataDir, backupDir) {
-		return nil, apperr.ArchivePathConflict
-	}
 	if err := checkDataDir(dataDir); err != nil {
 		return nil, err
 	}
@@ -92,11 +83,8 @@ func (s *Service) CreateArchive(ctx context.Context, actor *model.User, in Archi
 	if exists {
 		return nil, apperr.ArchiveNameExists
 	}
-	if err := s.checkPathConflicts(ctx, 0, dataDir, backupDir); err != nil {
+	if err := s.checkPathConflicts(ctx, 0, dataDir); err != nil {
 		return nil, err
-	}
-	if err := backup.InitRepo(backupDir); err != nil {
-		return nil, apperr.ArchivePathInvalid
 	}
 
 	now := time.Now().UTC()
@@ -108,7 +96,6 @@ func (s *Service) CreateArchive(ctx context.Context, actor *model.User, in Archi
 		Name:        name,
 		Description: desc,
 		DataDir:     dataDir,
-		BackupDir:   backupDir,
 		CreatedBy:   actorID,
 		UpdatedBy:   actorID,
 		CreatedAt:   now,
@@ -118,12 +105,14 @@ func (s *Service) CreateArchive(ctx context.Context, actor *model.User, in Archi
 		if errors.Is(err, store.ErrArchiveNameConflict) {
 			return nil, apperr.ArchiveNameExists
 		}
-		if errors.Is(err, store.ErrArchiveBackupDirConflict) {
-			return nil, apperr.ArchivePathConflict
-		}
 		return nil, err
 	}
 
+	backupDir := s.archiveBackupDir(archive.ID)
+	if err := backup.InitRepo(backupDir); err != nil {
+		_ = s.store.DeleteArchive(ctx, archive.ID)
+		return nil, apperr.ArchivePathInvalid
+	}
 	if err := appendArchiveLog(backupDir, backup.LogInput{
 		OpType:       backup.OpArchiveCreate,
 		Status:       backup.StatusSuccess,
@@ -137,6 +126,8 @@ func (s *Service) CreateArchive(ctx context.Context, actor *model.User, in Archi
 		},
 		CreatedAt: now,
 	}); err != nil {
+		_ = os.RemoveAll(backupDir)
+		_ = s.store.DeleteArchive(ctx, archive.ID)
 		return nil, err
 	}
 
@@ -185,7 +176,6 @@ func (s *Service) UpdateArchive(ctx context.Context, actor *model.User, id int64
 		}
 	}
 
-	backupDirChanged := false
 	if in.DataDir != nil {
 		dataDir, err := normalizeArchiveDir(*in.DataDir)
 		if err != nil {
@@ -202,39 +192,15 @@ func (s *Service) UpdateArchive(ctx context.Context, actor *model.User, id int64
 			newArchive.DataDir = dataDir
 		}
 	}
-	if in.BackupDir != nil {
-		backupDir, err := normalizeArchiveDir(*in.BackupDir)
-		if err != nil {
-			return nil, err
-		}
-		if backupDir != newArchive.BackupDir {
-			if newArchive.LastVersion > 0 {
-				return nil, apperr.ArchivePathImmutable
-			}
-			changed["backup_dir"] = map[string]any{"old": newArchive.BackupDir, "new": backupDir}
-			newArchive.BackupDir = backupDir
-			backupDirChanged = true
-		}
-	}
 
-	if (in.DataDir != nil || in.BackupDir != nil) &&
-		(newArchive.DataDir != archive.DataDir || newArchive.BackupDir != archive.BackupDir) {
-		if pathOverlap(newArchive.DataDir, newArchive.BackupDir) {
-			return nil, apperr.ArchivePathConflict
-		}
-		if err := s.checkPathConflicts(ctx, id, newArchive.DataDir, newArchive.BackupDir); err != nil {
+	if in.DataDir != nil && newArchive.DataDir != archive.DataDir {
+		if err := s.checkPathConflicts(ctx, id, newArchive.DataDir); err != nil {
 			return nil, err
 		}
 	}
 	if len(changed) == 0 {
 		view := s.buildArchiveView(archive)
 		return &view, nil
-	}
-
-	if backupDirChanged {
-		if err := backup.InitRepo(newArchive.BackupDir); err != nil {
-			return nil, apperr.ArchivePathInvalid
-		}
 	}
 
 	now := time.Now().UTC()
@@ -248,13 +214,10 @@ func (s *Service) UpdateArchive(ctx context.Context, actor *model.User, id int64
 		if errors.Is(err, store.ErrArchiveNameConflict) {
 			return nil, apperr.ArchiveNameExists
 		}
-		if errors.Is(err, store.ErrArchiveBackupDirConflict) {
-			return nil, apperr.ArchivePathConflict
-		}
 		return nil, err
 	}
 
-	if err := appendArchiveLog(newArchive.BackupDir, backup.LogInput{
+	if err := appendArchiveLog(s.archiveBackupDir(newArchive.ID), backup.LogInput{
 		OpType:       backup.OpArchiveUpdate,
 		Status:       backup.StatusSuccess,
 		OperatorID:   actorID,
@@ -280,11 +243,12 @@ func (s *Service) DeleteArchive(ctx context.Context, id int64, deleteBackupData 
 	if s.backups.IsRunning(id) || s.backups.IsDeleting(id) {
 		return apperr.ArchiveBusy
 	}
+	backupDir := s.archiveBackupDir(archive.ID)
 	if deleteBackupData {
-		if err := s.validateDeleteBackupDir(ctx, archive); err != nil {
+		if err := s.validateDeleteBackupDir(ctx, archive, backupDir); err != nil {
 			return err
 		}
-		if err := os.RemoveAll(archive.BackupDir); err != nil {
+		if err := os.RemoveAll(backupDir); err != nil {
 			return fmt.Errorf("删除备份数据失败: %w", err)
 		}
 	}
@@ -297,9 +261,10 @@ func (s *Service) DeleteArchive(ctx context.Context, id int64, deleteBackupData 
 	return nil
 }
 
-func (s *Service) validateDeleteBackupDir(ctx context.Context, archive *model.Archive) error {
-	dir := filepath.Clean(archive.BackupDir)
-	if dir == "" || !filepath.IsAbs(dir) || dir == string(os.PathSeparator) || filepath.Dir(dir) == dir {
+func (s *Service) validateDeleteBackupDir(ctx context.Context, archive *model.Archive, backupDir string) error {
+	dir := filepath.Clean(backupDir)
+	root := filepath.Clean(s.cfg.BackupRoot)
+	if dir == "" || !filepath.IsAbs(dir) || dir == string(os.PathSeparator) || filepath.Dir(dir) != root {
 		return apperr.ArchivePathInvalid
 	}
 	if pathOverlap(dir, archive.DataDir) {
@@ -313,7 +278,7 @@ func (s *Service) validateDeleteBackupDir(ctx context.Context, archive *model.Ar
 		if other.ID == archive.ID {
 			continue
 		}
-		if pathOverlap(dir, other.DataDir) || pathOverlap(dir, other.BackupDir) {
+		if pathOverlap(dir, other.DataDir) || pathOverlap(dir, s.archiveBackupDir(other.ID)) {
 			return apperr.ArchivePathConflict
 		}
 	}
@@ -358,10 +323,11 @@ func (s *Service) ListArchiveOperations(ctx context.Context, id int64, page, pag
 	if err != nil {
 		return nil, 0, err
 	}
-	if !backup.RepoExists(archive.BackupDir) {
+	backupDir := s.archiveBackupDir(archive.ID)
+	if !backup.RepoExists(backupDir) {
 		return []backup.OperationLog{}, 0, nil
 	}
-	repo, err := backup.OpenRepo(archive.BackupDir)
+	repo, err := backup.OpenRepo(backupDir)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -381,12 +347,13 @@ func (s *Service) getArchiveModel(ctx context.Context, id int64) (*model.Archive
 }
 
 func (s *Service) buildArchiveView(archive *model.Archive) ArchiveView {
+	backupDir := s.archiveBackupDir(archive.ID)
 	view := ArchiveView{
 		ID:               archive.ID,
 		Name:             archive.Name,
 		Description:      archive.Description,
 		DataDir:          archive.DataDir,
-		BackupDir:        archive.BackupDir,
+		BackupDir:        backupDir,
 		LastVersion:      archive.LastVersion,
 		LastBackupAt:     archive.LastBackupAt,
 		LastBackupStatus: archive.LastBackupStatus,
@@ -398,7 +365,7 @@ func (s *Service) buildArchiveView(archive *model.Archive) ArchiveView {
 		CreatedAt:        archive.CreatedAt,
 		UpdatedAt:        archive.UpdatedAt,
 	}
-	if latest, err := backup.ReadLatestVersion(archive.BackupDir); err == nil && latest != nil {
+	if latest, err := backup.ReadLatestVersion(backupDir); err == nil && latest != nil {
 		stats := latest.Stats
 		view.Stats = &stats
 		view.LatestDirName = latest.DirName
@@ -453,7 +420,10 @@ func checkDataDir(dir string) error {
 	return nil
 }
 
-func (s *Service) checkPathConflicts(ctx context.Context, excludeID int64, dataDir, backupDir string) error {
+func (s *Service) checkPathConflicts(ctx context.Context, excludeID int64, dataDir string) error {
+	if pathOverlap(dataDir, s.cfg.BackupRoot) {
+		return apperr.ArchivePathConflict
+	}
 	others, err := s.store.AllArchives(ctx)
 	if err != nil {
 		return err
@@ -462,10 +432,10 @@ func (s *Service) checkPathConflicts(ctx context.Context, excludeID int64, dataD
 		if other.ID == excludeID {
 			continue
 		}
-		if pathOverlap(backupDir, other.BackupDir) || pathOverlap(backupDir, other.DataDir) {
+		if pathOverlap(s.cfg.BackupRoot, other.DataDir) {
 			return apperr.ArchivePathConflict
 		}
-		if pathOverlap(dataDir, other.BackupDir) {
+		if pathOverlap(dataDir, s.archiveBackupDir(other.ID)) {
 			return apperr.ArchivePathConflict
 		}
 	}

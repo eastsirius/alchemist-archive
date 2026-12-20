@@ -118,20 +118,19 @@ func TestArchiveCRUDAndPermissions(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatalf("创建数据目录失败: %v", err)
 	}
-	backupDir := filepath.Join(root, "backup", "one")
 
 	resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
 		"name":        "文档库",
 		"description": "测试档案库",
 		"data_dir":    dataDir,
-		"backup_dir":  backupDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("创建档案库状态码 = %d, body=%s", resp.StatusCode, data)
 	}
 	arch := decode[archiveView](t, data)
-	if arch.ID == 0 || arch.Name != "文档库" || arch.DataDir != filepath.Clean(dataDir) || arch.BackupDir != filepath.Clean(backupDir) {
-		t.Fatalf("创建的档案库 = %+v", arch)
+	backupDir := filepath.Join(s.backupRoot, fmt.Sprintf("%d", arch.ID))
+	if arch.ID == 0 || arch.Name != "文档库" || arch.DataDir != filepath.Clean(dataDir) || arch.BackupDir != backupDir {
+		t.Fatalf("创建的档案库 = %+v, want backup_dir=%s", arch, backupDir)
 	}
 	if _, err := os.Stat(filepath.Join(backupDir, "archive.db")); err != nil {
 		t.Fatalf("创建后应初始化备份数据库: %v", err)
@@ -171,18 +170,21 @@ func TestArchiveCRUDAndPermissions(t *testing.T) {
 	}
 
 	// 校验
+	insideBackup := filepath.Join(s.backupRoot, "nested-data")
+	if err := os.MkdirAll(insideBackup, 0o755); err != nil {
+		t.Fatalf("创建备份目录内测试目录失败: %v", err)
+	}
 	validationCases := []struct {
 		name string
 		body map[string]any
 		code string
 	}{
-		{"名称重复", map[string]any{"name": "文档库", "data_dir": dataDir, "backup_dir": filepath.Join(root, "backup", "dup")}, "ARCHIVE_NAME_EXISTS"},
-		{"空名称", map[string]any{"name": " ", "data_dir": dataDir, "backup_dir": filepath.Join(root, "backup", "x")}, "NAME_REQUIRED"},
-		{"相对路径", map[string]any{"name": "rel", "data_dir": "relative/data", "backup_dir": filepath.Join(root, "backup", "x")}, "ARCHIVE_PATH_INVALID"},
-		{"数据目录不存在", map[string]any{"name": "nodir", "data_dir": filepath.Join(root, "missing"), "backup_dir": filepath.Join(root, "backup", "x")}, "ARCHIVE_PATH_INVALID"},
-		{"目录相同", map[string]any{"name": "same", "data_dir": dataDir, "backup_dir": dataDir}, "ARCHIVE_PATH_CONFLICT"},
-		{"备份目录嵌套数据目录", map[string]any{"name": "nested", "data_dir": dataDir, "backup_dir": filepath.Join(dataDir, "bak")}, "ARCHIVE_PATH_CONFLICT"},
-		{"备份目录与其他冲突", map[string]any{"name": "other", "data_dir": dataDir, "backup_dir": filepath.Join(backupDir, "nested")}, "ARCHIVE_PATH_CONFLICT"},
+		{"名称重复", map[string]any{"name": "文档库", "data_dir": dataDir}, "ARCHIVE_NAME_EXISTS"},
+		{"空名称", map[string]any{"name": " ", "data_dir": dataDir}, "NAME_REQUIRED"},
+		{"相对路径", map[string]any{"name": "rel", "data_dir": "relative/data"}, "ARCHIVE_PATH_INVALID"},
+		{"数据目录不存在", map[string]any{"name": "nodir", "data_dir": filepath.Join(root, "missing")}, "ARCHIVE_PATH_INVALID"},
+		{"数据目录为全局备份目录", map[string]any{"name": "same", "data_dir": s.backupRoot}, "ARCHIVE_PATH_CONFLICT"},
+		{"数据目录嵌套在全局备份目录", map[string]any{"name": "nested", "data_dir": insideBackup}, "ARCHIVE_PATH_CONFLICT"},
 	}
 	for _, tc := range validationCases {
 		resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", tc.body, nil, true)
@@ -215,16 +217,23 @@ func TestArchiveCRUDAndPermissions(t *testing.T) {
 		t.Fatalf("操作历史顺序/类型错误: %+v", ops.Items)
 	}
 
-	// 未产生版本前允许修改目录
-	newBackupDir := filepath.Join(root, "backup", "two")
+	// 未产生版本前允许修改数据目录；备份目录始终由全局备份目录与档案库 ID 推导
+	newDataDir := filepath.Join(root, "data-two")
+	if err := os.MkdirAll(newDataDir, 0o755); err != nil {
+		t.Fatalf("创建新数据目录失败: %v", err)
+	}
 	resp, data = s.do(t, admin, http.MethodPatch, fmt.Sprintf("/api/v1/archives/%d", arch.ID), map[string]any{
-		"backup_dir": newBackupDir,
+		"data_dir": newDataDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("修改备份目录失败: %d %s", resp.StatusCode, data)
+		t.Fatalf("修改数据目录失败: %d %s", resp.StatusCode, data)
 	}
-	if _, err := os.Stat(filepath.Join(newBackupDir, "archive.db")); err != nil {
-		t.Fatalf("新备份目录应初始化数据库: %v", err)
+	patched := decode[archiveView](t, data)
+	if patched.DataDir != filepath.Clean(newDataDir) || patched.BackupDir != backupDir {
+		t.Fatalf("修改数据目录后的档案库 = %+v", patched)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, "archive.db")); err != nil {
+		t.Fatalf("备份目录应保持不变: %v", err)
 	}
 
 	// 删除但保留备份数据
@@ -232,7 +241,7 @@ func TestArchiveCRUDAndPermissions(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("删除档案库状态码 = %d", resp.StatusCode)
 	}
-	if _, err := os.Stat(filepath.Join(newBackupDir, "archive.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(backupDir, "archive.db")); err != nil {
 		t.Fatalf("未选择删除备份数据时应保留备份目录: %v", err)
 	}
 	resp, data = s.do(t, admin, http.MethodGet, fmt.Sprintf("/api/v1/archives/%d", arch.ID), nil, nil, false)
@@ -241,14 +250,17 @@ func TestArchiveCRUDAndPermissions(t *testing.T) {
 	}
 
 	// 重建并选择删除备份数据
-	backupDir2 := filepath.Join(root, "backup", "three")
 	resp, data = s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
-		"name": "待删库", "data_dir": dataDir, "backup_dir": backupDir2,
+		"name": "待删库", "data_dir": dataDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("创建第二个档案库失败: %d %s", resp.StatusCode, data)
 	}
 	arch2 := decode[archiveView](t, data)
+	backupDir2 := filepath.Join(s.backupRoot, fmt.Sprintf("%d", arch2.ID))
+	if arch2.BackupDir != backupDir2 {
+		t.Fatalf("第二个档案库备份目录 = %s, want %s", arch2.BackupDir, backupDir2)
+	}
 	resp, _ = s.do(t, admin, http.MethodDelete, fmt.Sprintf("/api/v1/archives/%d?delete_backup_data=true", arch2.ID), nil, nil, true)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("删除档案库及备份数据状态码 = %d", resp.StatusCode)
@@ -268,7 +280,6 @@ func TestArchiveBackupFlow(t *testing.T) {
 
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
-	backupDir := filepath.Join(root, "backup")
 	for rel, content := range map[string]string{
 		"a.txt":     "hello",
 		"sub/b.txt": "world",
@@ -283,12 +294,13 @@ func TestArchiveBackupFlow(t *testing.T) {
 	}
 
 	resp, data := s.do(t, admin, http.MethodPost, "/api/v1/archives", map[string]any{
-		"name": "备份测试", "data_dir": dataDir, "backup_dir": backupDir,
+		"name": "备份测试", "data_dir": dataDir,
 	}, nil, true)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("创建档案库失败: %d %s", resp.StatusCode, data)
 	}
 	arch := decode[archiveView](t, data)
+	backupDir := arch.BackupDir
 
 	resp, data = s.do(t, admin, http.MethodPost, fmt.Sprintf("/api/v1/archives/%d/backups", arch.ID), nil, nil, true)
 	if resp.StatusCode != http.StatusAccepted {

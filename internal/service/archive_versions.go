@@ -133,10 +133,10 @@ func normalizeArchiveRelPath(raw string) (string, error) {
 }
 
 func (s *Service) openArchiveRepoForRead(archive *model.Archive) (*backup.Repo, error) {
-	if !backup.RepoExists(archive.BackupDir) {
+	if !backup.RepoExists(s.archiveBackupDir(archive.ID)) {
 		return nil, apperr.ArchiveBackupUnavailable
 	}
-	repo, err := backup.OpenRepo(archive.BackupDir)
+	repo, err := backup.OpenRepo(s.archiveBackupDir(archive.ID))
 	if err != nil {
 		if errors.Is(err, backup.ErrRepoNotFound) {
 			return nil, apperr.ArchiveBackupUnavailable
@@ -169,7 +169,7 @@ func (s *Service) ListArchiveVersions(ctx context.Context, archiveID int64, page
 	if err != nil {
 		return nil, 0, err
 	}
-	if !backup.RepoExists(archive.BackupDir) {
+	if !backup.RepoExists(s.archiveBackupDir(archive.ID)) {
 		return []VersionView{}, 0, nil
 	}
 	repo, err := s.openArchiveRepoForRead(archive)
@@ -249,7 +249,7 @@ func (s *Service) ListArchiveVersionFiles(ctx context.Context, archiveID, versio
 		return nil, err
 	}
 
-	snap, err := backup.OpenSnapshot(archive.BackupDir, versionNo)
+	snap, err := backup.OpenSnapshot(s.archiveBackupDir(archive.ID), versionNo)
 	if err != nil {
 		return nil, mapBackupError(err)
 	}
@@ -345,7 +345,7 @@ func (s *Service) GetArchiveFileHistory(ctx context.Context, archiveID int64, ra
 		startVersion = latest.VersionNo
 	}
 
-	snap, err := backup.OpenSnapshot(archive.BackupDir, startVersion)
+	snap, err := backup.OpenSnapshot(s.archiveBackupDir(archive.ID), startVersion)
 	if err != nil {
 		return nil, mapBackupError(err)
 	}
@@ -500,7 +500,7 @@ func (s *Service) OpenArchiveFile(ctx context.Context, archiveID, versionNo int6
 		return nil, apperr.ArchivePathInvalid
 	}
 
-	snap, err := backup.OpenSnapshot(archive.BackupDir, versionNo)
+	snap, err := backup.OpenSnapshot(s.archiveBackupDir(archive.ID), versionNo)
 	if err != nil {
 		return nil, mapBackupError(err)
 	}
@@ -510,7 +510,7 @@ func (s *Service) OpenArchiveFile(ctx context.Context, archiveID, versionNo int6
 		return nil, mapBackupError(err)
 	}
 
-	repo, err := backup.OpenRepo(archive.BackupDir)
+	repo, err := backup.OpenRepo(s.archiveBackupDir(archive.ID))
 	if err != nil {
 		return nil, mapBackupError(err)
 	}
@@ -525,7 +525,7 @@ func (s *Service) OpenArchiveFile(ctx context.Context, archiveID, versionNo int6
 	if storagePath == "" {
 		storagePath = record.RelPath
 	}
-	f, info, openErr := openPhysicalFile(archive.BackupDir, contentVersion.DirName, storagePath)
+	f, info, openErr := openPhysicalFile(s.archiveBackupDir(archive.ID), contentVersion.DirName, storagePath)
 	if openErr == nil {
 		return &DownloadFile{
 			File:    f,
@@ -536,7 +536,7 @@ func (s *Service) OpenArchiveFile(ctx context.Context, archiveID, versionNo int6
 	}
 
 	// 旧数据回退：在内容所在版本的快照中按 content_version + file_hash 定位实际存储路径。
-	contentSnap, snapErr := backup.OpenSnapshot(archive.BackupDir, record.ContentVersion)
+	contentSnap, snapErr := backup.OpenSnapshot(s.archiveBackupDir(archive.ID), record.ContentVersion)
 	if snapErr == nil {
 		files, listErr := contentSnap.ListFiles()
 		_ = contentSnap.Close()
@@ -545,7 +545,7 @@ func (s *Service) OpenArchiveFile(ctx context.Context, archiveID, versionNo int6
 				if candidate.ContentVersion != record.ContentVersion || candidate.FileHash != record.FileHash {
 					continue
 				}
-				f, info, err := openPhysicalFile(archive.BackupDir, contentVersion.DirName, candidate.RelPath)
+				f, info, err := openPhysicalFile(s.archiveBackupDir(archive.ID), contentVersion.DirName, candidate.RelPath)
 				if err == nil {
 					return &DownloadFile{
 						File:    f,
@@ -616,10 +616,10 @@ func (s *Service) StartArchiveVersionDelete(ctx context.Context, actor *model.Us
 	}
 
 	validate := func() error {
-		if !backup.RepoExists(archive.BackupDir) {
+		if !backup.RepoExists(s.archiveBackupDir(archive.ID)) {
 			return apperr.ArchiveBackupUnavailable
 		}
-		repo, err := backup.OpenRepo(archive.BackupDir)
+		repo, err := backup.OpenRepo(s.archiveBackupDir(archive.ID))
 		if err != nil {
 			return mapBackupError(err)
 		}

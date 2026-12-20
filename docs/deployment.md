@@ -1,6 +1,6 @@
 # 部署说明
 
-本文说明“炼金术师的档案室”的普通部署与飞牛应用部署方式。当前版本为初始框架，档案库、备份任务、备份记录功能尚未实现。
+本文说明“炼金术师的档案室”的普通部署与飞牛应用部署方式。
 
 ## 一、普通部署
 
@@ -12,7 +12,7 @@ cp deploy/bs/.env.example deploy/bs/.env
 docker compose --env-file deploy/bs/.env -f deploy/bs/docker-compose.yaml up -d
 ```
 
-默认端口为 `8080`，数据目录为 `deploy/bs/data`。访问 `http://<主机地址>:8080` 完成初始化。
+默认端口为 `8080`，数据目录为 `deploy/bs/data`，全局备份目录为 `deploy/bs/backup`（容器内挂载为 `/backup`，可通过 `.env` 中 `ARCHIVE_BACKUP_DIR` 修改）。访问 `http://<主机地址>:8080` 完成初始化。
 
 使用独立版 Compose 时，可将 `docker compose` 替换为 `docker-compose`。
 
@@ -22,7 +22,7 @@ docker compose --env-file deploy/bs/.env -f deploy/bs/docker-compose.yaml up -d
 
 ```bash
 ./scripts/build.sh
-DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
+DATA_DIR="$(pwd)/.data/dev" BACKUP_ROOT="$(pwd)/.data/dev/backups" HTTP_ADDR=:8080 ./bin/archive
 ```
 
 构建脚本会先执行前端构建，再以 `CGO_ENABLED=0` 编译后端，前端资源已嵌入二进制。
@@ -36,6 +36,7 @@ DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
 | `APP_SOCKET` | `/run/archive/app.sock` | 飞牛模式 Socket |
 | `DATA_DIR` | `/data` | 数据根目录 |
 | `DB_PATH` | `$DATA_DIR/db/archive.db` | SQLite 路径 |
+| `BACKUP_ROOT` | `$DATA_DIR/backups` | 全局备份目录；标准部署可通过部署配置指定，飞牛模式固定为 `$DATA_DIR/backups` |
 | `SESSION_TTL` | `168h` | 会话有效期 |
 | `COOKIE_SECURE` | `false` | HTTPS 部署时建议开启 |
 | `LOG_LEVEL` | `info` | 日志级别 |
@@ -47,9 +48,13 @@ DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
 ### 4. 数据持久化
 
 - SQLite 数据库：`$DATA_DIR/db/archive.db`
-- 框架期未创建备份数据目录；系统设置中的档案库根目录为预留项
+- 档案库备份数据：`$BACKUP_ROOT/<档案库ID>/`
+  - 标准部署 Compose 默认宿主机目录 `deploy/bs/backup`（容器内 `/backup`）
+  - 飞牛模式固定为应用数据目录 `$DATA_DIR/backups/<档案库ID>/`，位于 `TRIM_PKGVAR` 数据卷内
 
-备份数据目录时，停止容器后复制整个 `DATA_DIR` 即可。
+备份数据时，停止容器后复制整个 `DATA_DIR` 与 `BACKUP_ROOT` 对应目录即可。
+
+> 升级说明：旧版本按档案库单独配置的备份目录不会自动迁移，升级后统一使用 `<BACKUP_ROOT>/<档案库ID>`；如需保留旧备份数据，请先将旧目录内容移动到对应新路径。
 
 ### 5. 健康检查
 
@@ -57,7 +62,7 @@ DATA_DIR=./.data/dev HTTP_ADDR=:8080 ./bin/archive
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-返回 `{"status":"ok","version":"0.1.0-0"}` 表示服务正常。
+返回 `{"status":"ok","version":"0.1.0-1"}` 表示服务正常。
 
 ## 二、飞牛应用部署
 
@@ -67,12 +72,12 @@ curl -fsS http://127.0.0.1:8080/healthz
 ./scripts/build-image.sh
 ```
 
-默认镜像：`ghcr.io/eastsirius/alchemist-archive:0.1.0-0`，同时导出 `bin/alchemist-archive-0.1.0-0.tar`。
+默认镜像：`ghcr.io/eastsirius/alchemist-archive:0.1.0-1`，同时导出 `bin/alchemist-archive-0.1.0-1.tar`。
 
 飞牛设备通常为 x86_64 架构。若在 ARM 设备上构建，请显式指定平台：
 
 ```bash
-docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.0-0 .
+docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.0-1 .
 ```
 
 ### 2. 构建应用包
@@ -83,13 +88,13 @@ docker build --platform linux/amd64 -t ghcr.io/eastsirius/alchemist-archive:0.1.
 ./scripts/build-fpk.sh
 ```
 
-产物：`dist/alchemist-archive-0.1.0-0.fpk`。
+产物：`dist/alchemist-archive-0.1.0-1.fpk`。
 
 ### 3. 安装
 
 ```bash
-docker load -i bin/alchemist-archive-0.1.0-0.tar
-appcenter-cli install-fpk dist/alchemist-archive-0.1.0-0.fpk
+docker load -i bin/alchemist-archive-0.1.0-1.tar
+appcenter-cli install-fpk dist/alchemist-archive-0.1.0-1.fpk
 ```
 
 安装后从飞牛桌面点击“炼金术师的档案室”进入。
@@ -100,6 +105,7 @@ appcenter-cli install-fpk dist/alchemist-archive-0.1.0-0.fpk
 - 网关 Socket：`app.sock`
 - 身份请求头：`X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin`
 - 应用只监听 Unix Socket，不开放 TCP 端口
+- 全局备份目录固定为应用数据目录下的 `backups`（即 `/data/backups`），位于 `${TRIM_PKGVAR}:/data` 数据卷内
 - 飞牛管理员自动成为应用管理员；普通飞牛用户自动建档为普通用户
 
 ### 5. 升级与卸载
@@ -123,7 +129,7 @@ appcenter-cli install-fpk dist/alchemist-archive-0.1.0-0.fpk
 APP_MODE=fnos \
 APP_SOCKET=/tmp/archive/app.sock \
 DEV_FNOS_HTTP_ADDR=127.0.0.1:8081 \
-DATA_DIR=./.data/fnos \
+DATA_DIR="$(pwd)/.data/fnos" \
 go run ./cmd/server
 ```
 
@@ -152,4 +158,4 @@ curl -H 'X-Trim-Userid: u1' \
 
 ### SQLite 数据库无法写入
 
-确认容器用户对 `DATA_DIR` 有写权限。容器以 UID 10001 运行，入口脚本会在 root 启动时自动修正目录属主。
+确认容器用户对 `DATA_DIR` 与 `BACKUP_ROOT` 有写权限。容器以 UID 10001 运行，入口脚本会在 root 启动时自动修正目录属主。

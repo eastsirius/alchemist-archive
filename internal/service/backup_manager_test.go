@@ -9,7 +9,7 @@ import (
 )
 
 func TestBackupManagerRejectsConcurrentOperationsDuringDelete(t *testing.T) {
-	m := newBackupManager(store.New(nil))
+	m := newBackupManager(store.New(nil), t.TempDir())
 	archive := &model.Archive{ID: 1, LastVersion: 1}
 	actor := &model.User{ID: 1, Username: "admin"}
 
@@ -39,7 +39,7 @@ func TestBackupManagerRejectsConcurrentOperationsDuringDelete(t *testing.T) {
 }
 
 func TestBackupManagerDeleteValidationFailureReleasesLock(t *testing.T) {
-	m := newBackupManager(store.New(nil))
+	m := newBackupManager(store.New(nil), t.TempDir())
 	archive := &model.Archive{ID: 2}
 	actor := &model.User{ID: 1, Username: "admin"}
 	err := m.StartDelete(archive, []int64{99}, actor, func() error {

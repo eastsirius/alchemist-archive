@@ -19,7 +19,8 @@ import (
 )
 
 type testServer struct {
-	ts *httptest.Server
+	ts         *httptest.Server
+	backupRoot string
 }
 
 type publicInfoResponse struct {
@@ -52,7 +53,7 @@ type userListResponse struct {
 
 type settingsResponse struct {
 	AppName       string `json:"app_name"`
-	ArchiveRoot   string `json:"archive_root"`
+	BackupRoot    string `json:"backup_root"`
 	RetentionDays int    `json:"retention_days"`
 }
 
@@ -75,6 +76,7 @@ func newTestServer(t *testing.T, mode string) *testServer {
 	cfg.AppMode = mode
 	cfg.DataDir = dir
 	cfg.DBPath = filepath.Join(dir, "db", "archive.db")
+	cfg.BackupRoot = filepath.Join(dir, "backups")
 	cfg.SessionTTL = time.Hour
 	cfg.Version = "test"
 
@@ -87,7 +89,7 @@ func newTestServer(t *testing.T, mode string) *testServer {
 		ts.Close()
 		_ = application.Close()
 	})
-	return &testServer{ts: ts}
+	return &testServer{ts: ts, backupRoot: cfg.BackupRoot}
 }
 
 func newClient(t *testing.T) *http.Client {
@@ -234,7 +236,6 @@ func TestStandaloneFlow(t *testing.T) {
 
 	resp, data = s.do(t, admin, http.MethodPut, "/api/v1/admin/settings", map[string]any{
 		"app_name":       "我的档案室",
-		"archive_root":   "/data/my-archives",
 		"retention_days": 30,
 	}, nil, true)
 	if resp.StatusCode != http.StatusOK {
@@ -245,7 +246,7 @@ func TestStandaloneFlow(t *testing.T) {
 		t.Fatalf("读取设置状态码 = %d, body=%s", resp.StatusCode, data)
 	}
 	saved := decode[settingsResponse](t, data)
-	if saved.AppName != "我的档案室" || saved.RetentionDays != 30 || saved.ArchiveRoot != "/data/my-archives" {
+	if saved.AppName != "我的档案室" || saved.RetentionDays != 30 || saved.BackupRoot != s.backupRoot {
 		t.Fatalf("保存后的设置 = %+v", saved)
 	}
 

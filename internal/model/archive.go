@@ -13,7 +13,6 @@ type Archive struct {
 	Name             string     `gorm:"size:64;not null" json:"name"`
 	Description      string     `gorm:"size:512;not null;default:''" json:"description"`
 	DataDir          string     `gorm:"size:512;not null" json:"data_dir"`
-	BackupDir        string     `gorm:"size:512;not null" json:"backup_dir"`
 	LastVersion      int64      `gorm:"not null;default:0" json:"last_version"`
 	LastBackupAt     *time.Time `json:"last_backup_at"`
 	LastBackupStatus string     `gorm:"size:16;not null;default:''" json:"last_backup_status"`

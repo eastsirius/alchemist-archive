@@ -159,20 +159,24 @@
             v-model="form.data_dir"
             :placeholder="t('archives.dataDirPlaceholder')"
             :disabled="dirLocked"
+            readonly
             autocomplete="off"
-          />
+          >
+            <template #append>
+              <el-button :disabled="dirLocked" @click="openDirectoryPicker">
+                {{ t('archives.selectDirectory') }}
+              </el-button>
+            </template>
+          </el-input>
         </el-form-item>
-        <el-form-item :label="t('archives.backupDir')" prop="backup_dir">
-          <el-input
-            v-model="form.backup_dir"
-            :placeholder="t('archives.backupDirPlaceholder')"
-            :disabled="dirLocked"
-            autocomplete="off"
-            @input="backupDirTouched = true"
-          />
-        </el-form-item>
-        <el-alert v-if="dirLocked" type="info" :closable="false" :title="t('archives.pathImmutableHint')" />
-        <p v-else class="form-hint">{{ t('archives.backupDirHint') }}</p>
+        <p class="form-hint">{{ backupDirHint }}</p>
+        <el-alert
+          v-if="dirLocked"
+          type="info"
+          :closable="false"
+          style="margin-top: 10px"
+          :title="t('archives.pathImmutableHint')"
+        />
       </el-form>
       <template #footer>
         <el-button @click="formVisible = false">{{ t('common.cancel') }}</el-button>
@@ -181,6 +185,13 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <DirectoryPickerDialog
+      v-model="pickerVisible"
+      :initial-path="pickerInitialPath"
+      :title="t('archives.selectDirectory')"
+      @select="onDirectorySelected"
+    />
 
     <el-dialog v-model="deleteVisible" :title="t('archives.deleteTitle')" width="480px">
       <template v-if="deleteTarget">
@@ -297,13 +308,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { adminApi, archiveApi } from '@/api'
+import DirectoryPickerDialog from '@/components/DirectoryPickerDialog.vue'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import type { Archive, ArchiveOperation } from '@/types'
@@ -335,7 +347,7 @@ onMounted(async () => {
   mediaQuery.addEventListener('change', onMediaChange)
   await load()
   if (auth.isAdmin) {
-    loadDefaultRoot()
+    loadBackupRoot()
   }
 })
 
@@ -485,15 +497,24 @@ const formVisible = ref(false)
 const formSubmitting = ref(false)
 const formRef = ref<FormInstance>()
 const editing = ref<Archive | null>(null)
-const backupDirTouched = ref(false)
-const defaultArchiveRoot = ref('/data/archives')
-let defaultRootLoaded = false
+const backupRoot = ref<string | null>(null)
+let backupRootLoaded = false
+const pickerVisible = ref(false)
 
 const form = reactive({
   name: '',
   description: '',
   data_dir: '',
-  backup_dir: '',
+})
+
+const pickerInitialPath = computed(() => form.data_dir || '/')
+const backupDirHint = computed(() => {
+  if (backupRoot.value) {
+    return t('archives.backupDirAutoHintWithRoot', {
+      root: backupRoot.value.replace(/[\\/]+$/, ''),
+    })
+  }
+  return t('archives.backupDirAutoHint')
 })
 
 const dirLocked = computed(() => {
@@ -520,61 +541,48 @@ const formRules = computed<FormRules>(() => ({
     { required: true, message: t('archives.dataDirRequired'), trigger: 'blur' },
     { validator: absolutePathValidator, trigger: 'blur' },
   ],
-  backup_dir: [
-    { required: true, message: t('archives.backupDirRequired'), trigger: 'blur' },
-    { validator: absolutePathValidator, trigger: 'blur' },
-  ],
 }))
 
-async function loadDefaultRoot() {
-  if (defaultRootLoaded) {
+async function loadBackupRoot() {
+  if (backupRootLoaded) {
     return
   }
   try {
     const { data } = await adminApi.getSettings()
-    if (data.archive_root) {
-      defaultArchiveRoot.value = data.archive_root.replace(/[\\/]+$/, '')
-    }
-    defaultRootLoaded = true
+    backupRoot.value = data.backup_root || null
+    backupRootLoaded = true
   } catch {
-    /* 读取默认目录失败时使用回退值 */
+    /* 读取全局备份目录失败时使用通用提示 */
   }
 }
 
-function suggestBackupDir(name: string): string {
-  const root = defaultArchiveRoot.value.replace(/[\\/]+$/, '')
-  const safe = name.trim().replace(/[\\/]+/g, '_')
-  return safe ? `${root}/${safe}` : root
+function openDirectoryPicker() {
+  if (dirLocked.value) {
+    return
+  }
+  pickerVisible.value = true
 }
 
-watch(
-  () => form.name,
-  (name) => {
-    if (!editing.value && !backupDirTouched.value) {
-      form.backup_dir = suggestBackupDir(name)
-    }
-  },
-)
+function onDirectorySelected(path: string) {
+  form.data_dir = path
+  formRef.value?.validateField('data_dir').catch(() => {})
+}
 
 async function openCreate() {
-  await loadDefaultRoot()
+  await loadBackupRoot()
   editing.value = null
-  backupDirTouched.value = false
   form.name = ''
   form.description = ''
   form.data_dir = ''
-  form.backup_dir = defaultArchiveRoot.value
   formRef.value?.clearValidate()
   formVisible.value = true
 }
 
 function openEdit(row: Archive) {
   editing.value = row
-  backupDirTouched.value = true
   form.name = row.name
   form.description = row.description
   form.data_dir = row.data_dir
-  form.backup_dir = row.backup_dir
   formRef.value?.clearValidate()
   formVisible.value = true
 }
@@ -594,7 +602,6 @@ async function submitForm() {
         name: form.name,
         description: form.description,
         data_dir: form.data_dir,
-        backup_dir: form.backup_dir,
       })
       ElMessage.success(t('archives.saved'))
     } else {
@@ -602,7 +609,6 @@ async function submitForm() {
         name: form.name,
         description: form.description,
         data_dir: form.data_dir,
-        backup_dir: form.backup_dir,
       })
       ElMessage.success(t('archives.created'))
       page.value = 1
